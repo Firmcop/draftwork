@@ -7,11 +7,20 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadKernels } from '../load-kernels.mjs';
 
-const here = path.dirname(fileURLToPath(import.meta.url)), out = process.argv[2] || path.join(here, 'fixtures');
+const here = path.dirname(fileURLToPath(import.meta.url)), BIG = process.argv.includes('--big'), out = process.argv.slice(2).find(a => !a.startsWith('--')) || path.join(here, 'fixtures');
 fs.mkdirSync(out, { recursive: true });
 const K = await loadKernels({ exact: true }), RC = K.getRC();
 const save = async (name, items) => { const f = path.join(out, name); fs.writeFileSync(f, Buffer.from(await K.brepSTEP(items).arrayBuffer())); console.log(name, items.length, 'solids', (fs.statSync(f).size / 1e6).toFixed(2), 'MB'); };
 
+if (BIG) {
+  // parts1000.step: 40 plates with 24 holes each and their 960 bolts (35 MB), like an assembly full of fasteners
+  const items = [];
+  for (let k = 0; k < 40; k++) { let s = RC.makeBaseBox(600, 400, 6).translate((k % 8) * 700, Math.floor(k / 8) * 500, 0); for (let i = 0; i < 24; i++) s = s.cut(RC.makeCylinder(5, 20, [(k % 8) * 700 - 275 + (i % 6) * 110, Math.floor(k / 8) * 500 - 150 + Math.floor(i / 6) * 100, -5])); items.push({ shape: s, name: 'Plate ' + k }); }
+  const bolt = RC.drawPolysides(8, 6).sketchOnPlane('XY').extrude(5).fuse(RC.makeCylinder(4.5, 25, [0, 0, 5]));
+  for (let k = 0; k < 40; k++) for (let i = 0; i < 24; i++) items.push({ shape: bolt.clone().translate((k % 8) * 700 - 275 + (i % 6) * 110, Math.floor(k / 8) * 500 - 150 + Math.floor(i / 6) * 100, 6), name: 'Bolt ' + (k * 24 + i) });
+  await save('parts1000.step', items);
+  process.exit(0);
+}
 const src = fs.readFileSync(path.join(here, '../../src/container.js'), 'utf8');
 const containerFeatures = (0, eval)('(' + src.slice(src.indexOf('function containerFeatures')) + ')');
 const feats = containerFeatures(), r = K.regenerateBrep(K.resolveFeatures(feats, {}));

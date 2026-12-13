@@ -17,11 +17,11 @@ import { fileURLToPath } from 'node:url';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const args = process.argv.slice(2), opt = (k, d) => { const i = args.indexOf(k); return i >= 0 ? args.splice(i, 2)[1] : d; };
-const TRIALS = +opt('--trials', 3), OUT = opt('--out', null), ROOT = path.resolve(opt('--root', path.join(here, '../..'))), PORT = +opt('--port', 5290);
+const TRIALS = +opt('--trials', 3), OUT = opt('--out', null), ROOT = path.resolve(opt('--root', path.join(here, '../..'))), PORT = +opt('--port', 5290), HELPERS = opt('--helpers', null);
 const files = args.length ? args : ['container20.step', 'parts300.step'].map(f => path.join(here, 'fixtures', f));
 const { chromium } = await import(path.join(ROOT, 'node_modules/playwright/index.mjs'));
 const { serve } = await import(path.join(ROOT, 'scripts/serve.mjs'));
-const server = serve(PORT), URL0 = `http://localhost:${PORT}/`;
+const server = serve(PORT), URL0 = `http://localhost:${PORT}/` + (HELPERS != null ? '?engine-helpers=' + HELPERS : '');
 const ARGS = ['--use-gl=swiftshader', '--enable-unsafe-swiftshader'];
 const MARKS = ['fileRead', 'engineImport', 'regenDone', 'firstFrame', 'meshesIn', 'editReady', 'checked'];
 const REOPEN = ['engineReady', 'cacheLoaded', 'regenDone', 'firstFrame', 'meshesIn', 'editReady'];
@@ -58,7 +58,7 @@ for (const file of files) {
     const ctx = await chromium.launchPersistentContext(prof, { executablePath: process.env.CHROMIUM_PATH, args: ARGS, viewport: { width: 1400, height: 860 } });
     const p = ctx.pages()[0] || await ctx.newPage(); await p.addInitScript(init);
     const errs = []; p.on('pageerror', e => errs.push(e.message));
-    await p.goto(URL0); await ready(p); await newDesign(p);
+    await p.goto(URL0); await ready(p); if (HELPERS) await p.waitForFunction(n => window.__dw.helpers() >= n, +HELPERS, { timeout: 120000 }); await newDesign(p);
     R.cold.push(await upload(p, file));
     await newDesign(p);
     R.repeat.push(await upload(p, file));

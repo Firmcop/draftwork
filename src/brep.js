@@ -1217,7 +1217,7 @@ function brepStep(f, out) {
       const shapes = importShapes.get(f.file);
       if (!shapes) throw new Error(f.file ? 'Reading the imported file…' : 'The imported file is missing');
       if (!shapes.length) throw new Error('The file has no solid bodies');
-      shapes.forEach((s, k) => bNew(out, f.id + (k ? ':' + k : ''), T(s.clone()), f.id));
+      shapes.forEach((s, k) => { const c = T(s.clone()); cloneOrigin.set(c, s); bNew(out, f.id + (k ? ':' + k : ''), c, f.id); });
     } else if (f.type === 'pattern' || f.type === 'mirror') {
       const src = out.tools.get(f.source);
       if (!src) throw new Error('Choose a feature that comes before this one');
@@ -1389,6 +1389,90 @@ function brepRefHashes(rec, refs, kind) {
 // what an import holds, so the page can say what can be edited: solids (valid, repaired, or invalid) and
 // surfaces (faces that belong to no solid: a surface model, or the loose parts of a mixed file)
 const importInfo = new Map();
+// ---------- reading one STEP file on several engines at once ----------
+// Every engine parses the file, then converts only its share of the top-level parts (roots rank, rank+count, …).
+// The page puts the parts back in root order, which is the order a single engine produces, so body names match.
+async function brepReadRoots(text, rank, count) {
+  const oc = RC.getOC(), now = () => performance.now(), ph = {};
+  let t = now(); const name = 'part_' + rank + '_' + Math.random().toString(36).slice(2) + '.step';
+  oc.FS.writeFile('/' + name, typeof text === 'string' ? new TextEncoder().encode(text) : new Uint8Array(text));
+  const reader = new oc.STEPControl_Reader(), roots = [];
+  try {
+    if (reader.ReadFile(name) !== oc.IFSelect_ReturnStatus.IFSelect_RetDone) throw new Error('Failed to load STEP file');
+    ph.parse = now() - t; t = now();
+    const n = reader.NbRootsForTransfer();
+    for (let i = 1; i <= n; i++) {
+      if ((i - 1) % count !== rank) continue;
+      const before = reader.NbShapes(); reader.TransferRoot(i);
+      const after = reader.NbShapes(), solids = []; let faces = 0;
+      for (let k = before + 1; k <= after; k++) {
+        const s = RC.cast(reader.Shape(k));
+        try { for (const x of s.solids || []) solids.push(x); } catch (e) { }
+        const ex = new oc.TopExp_Explorer(s.wrapped, oc.TopAbs_ShapeEnum.TopAbs_FACE, oc.TopAbs_ShapeEnum.TopAbs_SOLID); if (ex.More()) faces++; ex.delete?.();
+      }
+      roots.push([i, solids, faces]);
+    }
+    ph.transfer = now() - t; t = now();
+    const out = roots.map(([i, solids, faces]) => [i, solids.map(s => s.serialize()), faces]);
+    ph.serialize = now() - t;
+    return { roots: out, n, phases: ph };
+  } finally { try { oc.FS.unlink('/' + name); } catch (e) { } reader.delete?.(); }
+}
+// ---------- identical parts in an import: meshed and analysed once, then placed ----------
+// An assembly repeats parts (bolts, panels, hinges). Instances of one part (same STEP part placed several times) and
+// exact copies moved elsewhere are found here; their display mesh and picking data come from the first one,
+// transformed. The exact geometry of every part stays its own (cuts, measurements and exports use it).
+const instanceOf = new WeakMap();   // import shape → { proto: shape, m: [16] column-major, maps proto → this shape }
+const cloneOrigin = new WeakMap();  // body shape in a rebuild → the import shape it was cloned from
+function trsfMatrix(tr) {           // gp_Trsf → column-major 4×4
+  const m = new Array(16).fill(0); m[15] = 1;
+  for (let r = 1; r <= 3; r++) for (let c = 1; c <= 4; c++) m[(c - 1) * 4 + (r - 1)] = tr.Value(r, c);
+  return m;
+}
+// every vertex (or an even sample of 400 on big parts): copies must match vertex for vertex
+function shapeVerts(s, max = 400) {
+  const oc = RC.getOC(), ex = new oc.TopExp_Explorer(s.wrapped, oc.TopAbs_ShapeEnum.TopAbs_VERTEX, oc.TopAbs_ShapeEnum.TopAbs_SHAPE);
+  const all = []; while (ex.More()) { const p = oc.BRep_Tool.Pnt(oc.TopoDS.Vertex(ex.Current())); all.push([p.X(), p.Y(), p.Z()]); p.delete?.(); ex.Next(); } ex.delete?.();
+  if (all.length <= max) return all;
+  const step = all.length / max, out = []; for (let i = 0; i < max; i++) out.push(all[Math.floor(i * step)]); out.push(all[all.length - 1]); return out;
+}
+function findInstances(shapes) {
+  let found = 0;
+  const oc = RC.getOC(), groups = new Map();
+  const info = s => {
+    let nf = 0, ne = 0; try { nf = s.faces.length; ne = s.edges.length; } catch (e) { }
+    const [lo, hi] = s.boundingBox.bounds, ext = hi.map((v, i) => v - lo[i]);
+    return { key: [nf, ne, ...ext.map(v => v.toPrecision(9))].join('|'), lo };
+  };
+  for (const s of shapes) {
+    if (isSurfaceShape(s)) continue;
+    let fi; try { fi = info(s); } catch (e) { continue; }
+    const list = groups.get(fi.key);
+    if (!list) { groups.set(fi.key, [{ s, lo: fi.lo }]); continue; }
+    const proto = list[0];
+    let m = null;
+    // the same part placed again: shared geometry, the placement is the location difference
+    try {
+      if (s.wrapped.IsPartner(proto.s.wrapped)) {
+        const a = s.wrapped.Location().Transformation(), b = proto.s.wrapped.Location().Transformation();
+        m = trsfMatrix(a.Multiplied(b.Inverted()));
+      }
+    } catch (e) { m = null; }
+    // an exact copy moved without turning: the same corner offset, checked on its vertices
+    if (!m) {
+      const d = fi.lo.map((v, i) => v - proto.lo[i]);
+      try {
+        proto.verts ||= shapeVerts(proto.s);
+        const vs = shapeVerts(s), size = Math.max(1, ...fi.lo.map(Math.abs));
+        if (vs.length === proto.verts.length && vs.every((p, i) => p.every((x, k) => Math.abs(x - proto.verts[i][k] - d[k]) < 1e-7 * size + 1e-9)))
+          m = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, d[0], d[1], d[2], 1];
+      } catch (e) { m = null; }
+    }
+    if (m) { instanceOf.set(s, { proto: proto.s, m }); found++; }
+    else list.push({ s, lo: fi.lo });   // same size, different part: a prototype of its own
+  }
+  return found;
+}
 // phase timings of the last STEP import (ms): file into the engine's file system, STEP parsing, transfer into exact
 // B-Rep bodies, scanning for loose faces
 const importPhases = {};
@@ -1422,6 +1506,7 @@ async function brepImportSTEP(fileId, text) {
   if (!all.length && shape) all.push(shape);
   importPhases.scan = now() - t;
   importShapes.set(fileId, all);
+  let tI = now(); importPhases.instances = findInstances(all); importPhases.instancesMs = now() - tI;
   importInfo.set(fileId, { solids: solids.length, repaired: 0, invalid: 0, surfaces: surfaces.length, faces: free.length, checked: false });
   return all.length;
 }

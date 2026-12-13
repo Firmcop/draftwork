@@ -282,6 +282,23 @@ async function brepImportSTEP(fileId, text, key) {
   brepImportSTEP.info = r?.info || null;
   return r?.n ?? r;
 }
+// a large STEP file read on the main engine and every helper at once: each converts its share of the top-level parts
+// (a file with one top-level assembly, or loose surfaces, is read by one engine as before)
+async function brepImportSTEPParallel(fileId, text, key) {
+  const hs = enginePool.helpers, N = hs.length + 1;
+  if (!hs.length) return null;
+  const parts = await Promise.all([engineCall('importpart', { text, rank: 0, count: N }), ...hs.map((h, i) => h.call('importpart', { text, rank: i + 1, count: N }))]);
+  if (parts[0].n < 2 || parts.some(p => p.roots.some(r => r[2]))) return null;
+  const brep = parts.flatMap(p => p.roots).sort((a, b) => a[0] - b[0]).flatMap(r => r[1]);
+  if (!brep.length) return null;
+  const max = k => Math.round(Math.max(...parts.map(p => p.phases[k] || 0)));
+  const info = { solids: brep.length, repaired: 0, invalid: 0, surfaces: 0, faces: 0, checked: false };
+  traceData('engine', { parse: max('parse'), transfer: max('transfer'), serialize: max('serialize'), engines: N });
+  const n = await brepImportCached(fileId, brep, info);
+  traceMark('engineImport');
+  payloadSave(key, { brep, info }); brepImportSTEP.info = info;
+  return n;
+}
 async function brepImportCached(fileId, brep, info) { const n = await engineCall('importbrep', { fileId, brep, info }); importsRead.add(fileId); traceMark('cacheLoaded'); return n; }
 async function cachedPayload(key) {
   if (payloadMap().has(key)) return payloadMap().get(key);

@@ -277,7 +277,9 @@ function checkImportLater(fileId, key) {
 }
 function importStepFile(file) {
   traceStart('upload'); traceData('fileMB', +(file.size / 1e6).toFixed(2));
-  if (file.size > 25e6) { toast('That file is over 25 MB. Larger imports come with background processing.'); return; }
+  // the engine has up to 4 GB to work in; very large files are read too, with a warning that it takes a while
+  if (file.size > 400e6) { toast('That file is over 400 MB, more than the engine can read in one go. Export the assembly in parts.'); return; }
+  if (file.size > 50e6) toast(`${(file.size / 1e6).toFixed(0)} MB: reading a file this size takes a while. The model appears part by part when it is read.`);
   const rd = new FileReader(), mb = (file.size / 1e6).toFixed(1) + ' MB';
   // the busy indicator follows the upload: loading the file, reading the STEP data, building, preparing the view
   busyState().hold++; busyState().shown = 0; $('#busy').hidden = false; busyProgress({ label: 'Loading ' + file.name + ' (' + mb + ')', done: 0, total: 0 });
@@ -297,7 +299,11 @@ function importStepFile(file) {
       traceData('cache', hit?.brep?.length ? 'hit' : 'miss');
       let n;
       if (hit?.brep?.length) { busyProgress({ label: 'Loading ' + file.name + ' (read before)', done: 0, total: 0 }); n = await brepImportCached(fileId, hit.brep, hit.info); brepImportSTEP.info = hit.info || null; traceMark('engineImport'); }
-      else { busyProgress({ label: 'Reading the STEP file (' + mb + ')', done: 0, total: 0 }); n = await brepImportSTEP(fileId, text, key); }
+      else {
+        busyProgress({ label: 'Reading the STEP file (' + mb + ')', done: 0, total: 0 });
+        if (enginePool.helpers.length && text.length > 1e6) n = await brepImportSTEPParallel(fileId, text, key).catch(() => null);   // all engines share the work
+        if (n == null) n = await brepImportSTEP(fileId, text, key);
+      }
       if (!n) { done(); toast('No solid bodies found in ' + file.name); return; }
       checkpoint();
       doc.files ||= {}; doc.files[fileId] = { name: file.name, text, src: key, ...(brepImportSTEP.info ? { info: brepImportSTEP.info } : {}) };
