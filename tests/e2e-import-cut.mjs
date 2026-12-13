@@ -89,6 +89,15 @@ through = await ray([36, -1500, 1200], [0, 1, 0]);
 check(through?.id !== rightWall, 'the door opening goes through after reopening');
 check((await page.evaluate(() => window.__dw.importTrace())).marks.cacheLoaded != null, 'reopening reads the cached solids, not the STEP file');
 
+// import options: leave out parts smaller than 3 m (posts, door leaves, end-wall pieces), then bring them back
+const impId = (await page.evaluate(() => window.__dw.doc())).features.find(f => f.type === 'import').id;
+await page.evaluate(id => window.__dw.edit(id), impId); await W(800);
+await page.fill('#dx-skipSmaller', '3000'); await W(800); await idle(); await W(500);
+const fewer = (await state()).bodies.length;
+check(fewer > 0 && fewer < 19 && /parts left out/.test(await page.textContent('#imp-skipped')), `leaving out parts under 3 m keeps ${fewer} of 19 parts and says how many were left out`);
+await page.fill('#dx-skipSmaller', '0'); await W(800); await idle();
+await page.click('.dialog .btn.ok'); await W(800); await idle();
+check((await state()).bodies.length === 19 && Math.abs((await vols())[rightWall] - v3[rightWall]) < 1e-3, 'set back to 0: all 19 parts again, the openings unchanged');
 // a broken file: an error, the document unchanged; then a retry with the good file into the same project
 const nBefore = (await state()).features.length, bodiesBefore = (await state()).bodies.length;
 await page.setInputFiles('#stepInput', broken); await W(4000); await idle();

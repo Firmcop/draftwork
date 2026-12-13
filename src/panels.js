@@ -323,6 +323,7 @@ function cutIntoFace(f) {
   if (f.op === 'cut' && (f.direction || 'one') === 'one') { f.direction = 'reverse'; f.autoFlip = true; }
   else if (f.op !== 'cut' && f.autoFlip) { if (f.direction === 'reverse') f.direction = 'one'; delete f.autoFlip; }
 }
+function importSkipText(st) { return st?.skipped ? `${st.skipped} of ${st.parts} parts left out (bolts, nuts and other small parts). Set 0 to bring them back.` : 'Small parts such as fasteners can be left out to show large assemblies faster; nothing is deleted from the file.'; }
 function featureFields(f, idx) {
   const out = [];
   const nameRow = h('input', { type: 'text', id: 'dx-name', value: f.name, autocomplete: 'off' });
@@ -552,7 +553,7 @@ function featureFields(f, idx) {
       out.push(section_('Import options',
         exField('Leave out parts smaller than', f, 'skipSmaller', 'mm', { min: 0 }),
         segField('Display quality', f, 'quality', [['coarse', 'Coarse'], ['normal', 'Normal'], ['fine', 'Fine']]),
-        h('p', { class: 'note', id: 'imp-skipped' }, st?.skipped ? `${st.skipped} of ${st.parts} parts left out (bolts, nuts and other small parts). Set 0 to bring them back.` : 'Small parts such as fasteners can be left out to show large assemblies faster; nothing is deleted from the file.'),
+        h('p', { class: 'note', id: 'imp-skipped' }, importSkipText(st)),
         h('p', { class: 'note' }, 'Display quality changes only how curved faces are drawn: measurements, cuts and exports always use the exact geometry.')));
       break;
     }
@@ -570,6 +571,7 @@ function refreshDialogStatus() {
   const st = statusOf(dlg.fid);
   box.hidden = st.state !== 'error' && !st.warn; box.textContent = st.state === 'error' ? (st.msg || '') : (st.warn || ''); box.classList.toggle('warn', st.state !== 'error' && !!st.warn);
   const wi = $('#op-wallinfo'); if (wi && st.info) wi.textContent = openingInfoText(st.info);
+  const is = $('#imp-skipped'); if (is && st.state !== 'error') is.textContent = importSkipText(st.info);
 }
 function closeDialog(ok, silent) {
   if (!dlg) return;
