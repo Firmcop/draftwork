@@ -29,3 +29,15 @@ test('every body, copies, and older moves about the origin', () => {
   const old = K.regenerateBrep([{ id: 'b', type: 'box', plane: 'XY', cx: 50, cy: 0, w: 10, d: 10, h: 10, op: 'new' }, { id: 'mv', type: 'move', body: 'b', rz: 90 }]);
   assert.deepEqual(center(old.bodies.get('b').shape), [0, 50, 5], 'no pivot: about the origin as before');
 });
+
+test('mesh bodies (STL/OBJ) move and turn too', () => {
+  const v = [[0, 0, 0], [10, 0, 0], [10, 10, 0], [0, 10, 0], [0, 0, 10], [10, 0, 10], [10, 10, 10], [0, 10, 10]];
+  const F = [[0, 2, 1], [0, 3, 2], [4, 5, 6], [4, 6, 7], [0, 1, 5], [0, 5, 4], [1, 2, 6], [1, 6, 5], [2, 3, 7], [2, 7, 6], [3, 0, 4], [3, 4, 7]];
+  const st = 'solid t\n' + F.map(t => 'facet normal 0 0 0\nouter loop\n' + t.map(i => 'vertex ' + v[i].join(' ')).join('\n') + '\nendloop\nendfacet').join('\n') + '\nendsolid t\n';
+  K.importMeshes.set('cube', K.parseSTL(new TextEncoder().encode(st)));
+  const r = K.regenerateBrep([{ id: 'mi', type: 'meshinsert', file: 'cube', units: 'mm', center: false }, { id: 'mv', type: 'move', body: 'mi', pivot: [5, 5, 5], rz: 90, dx: 100 }]);
+  assert.equal(r.status.get('mv').state, 'ok');
+  const p = r.mbodies.get('mi').pos; let lo = [1e9, 1e9, 1e9], hi = [-1e9, -1e9, -1e9];
+  for (let i = 0; i < p.length; i += 3) for (let k = 0; k < 3; k++) { lo[k] = Math.min(lo[k], p[i + k]); hi[k] = Math.max(hi[k], p[i + k]); }
+  assert.deepEqual([...lo, ...hi].map(x => Math.round(x * 1000) / 1000), [100, 0, 0, 110, 10, 10], 'turned about its centre, moved 100 in X');
+});

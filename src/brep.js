@@ -300,6 +300,12 @@ function bReplace(out, id, shape) {
   if (empty) { out.bodies.delete(id); if (out.lastBody === id) out.lastBody = [...out.bodies.keys()].pop() || null; return; }
   out.bodies.set(id, { id, name: b.name, shape, feature: b.feature, surface, ...(b.role ? { role: b.role } : {}) });
 }
+function moveMeshTargets(f, out) {
+  const ms = out.mbodies || new Map(), b = f.body;
+  if (b === 'all') return [...ms.keys()];
+  if (typeof b === 'string' && b.startsWith('feat:')) { const fid = b.slice(5); return [...ms.values()].filter(x => String(x.feature).split(':')[0] === fid).map(x => x.id); }
+  return ms.has(b) ? [b] : [];
+}
 function moveTargets(f, out) {
   const b = f.body;
   if (b === 'all') return [...out.bodies.keys()];
@@ -1228,9 +1234,22 @@ function brepStep(f, out) {
     } else if (f.type === 'move') {
       // one body, all bodies of one feature (e.g. a whole imported model: 'feat:<id>'), or every body ('all');
       // rotations about the pivot (the bodies' centre when the move was made; the origin in older designs)
-      const ids = moveTargets(f, out);
-      if (!ids.length) throw new Error('Choose a body to move');
+      const ids = moveTargets(f, out), mids = moveMeshTargets(f, out);
+      if (!ids.length && !mids.length) throw new Error('Choose a body to move');
       const p = Array.isArray(f.pivot) ? f.pivot.map(v => +v || 0) : [0, 0, 0];
+      // mesh bodies (STL/OBJ) move too: the same rotations about the pivot, then the translation, on every vertex
+      if (mids.length) {
+        const r = d => (+d || 0) * Math.PI / 180, P = new THREE.Vector3(...p);
+        const M = new THREE.Matrix4().makeTranslation(P.x + (+f.dx || 0), P.y + (+f.dy || 0), P.z + (+f.dz || 0))
+          .multiply(new THREE.Matrix4().makeRotationX(r(f.rx))).multiply(new THREE.Matrix4().makeRotationY(r(f.ry))).multiply(new THREE.Matrix4().makeRotationZ(r(f.rz)))
+          .multiply(new THREE.Matrix4().makeTranslation(-P.x, -P.y, -P.z));
+        mids.forEach((id, k) => {
+          const m = out.mbodies.get(id), pos = new Float32Array(m.pos.length), v = new THREE.Vector3();
+          for (let i = 0; i < pos.length; i += 3) { v.set(m.pos[i], m.pos[i + 1], m.pos[i + 2]).applyMatrix4(M); pos[i] = v.x; pos[i + 1] = v.y; pos[i + 2] = v.z; }
+          const mesh = { pos, idx: m.idx, ...(m.groups ? { groups: m.groups } : {}), ...(m.groupCount ? { groupCount: m.groupCount } : {}) };
+          if (f.copy) mNew(out, f.id + ':m' + k, mesh, f.id); else mReplace(out, id, mesh);
+        });
+      }
       const moved = ids.map(id => {
         let s = out.bodies.get(id).shape.clone();
         if (+f.rz) s = s.rotate(+f.rz, p, [0, 0, 1]);

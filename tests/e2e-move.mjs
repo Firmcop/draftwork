@@ -75,6 +75,23 @@ await page.keyboard.press('Control+z'); await W(800); await idle();
 const c3 = await center();
 check(Math.abs(c3[0] - c0[0]) < 0.01 && Math.abs(c3[2] - c0[2]) < 0.01, 'undo puts the model back');
 
+// a mesh body (STL): moved and turned, it stays where it was put after Enter (reported: it went back)
+await page.click('#abFile'); await page.click('text=New design'); await W(800);
+const V = [[0, 0, 0], [40, 0, 0], [40, 20, 0], [0, 20, 0], [0, 0, 10], [40, 0, 10], [40, 20, 10], [0, 20, 10]];
+const FC = [[0, 2, 1], [0, 3, 2], [4, 5, 6], [4, 6, 7], [0, 1, 5], [0, 5, 4], [1, 2, 6], [1, 6, 5], [2, 3, 7], [2, 7, 6], [3, 0, 4], [3, 4, 7]];
+const buf = Buffer.alloc(84 + FC.length * 50); buf.writeUInt32LE(FC.length, 80);
+FC.forEach((t, i) => t.forEach((vi, k) => V[vi].forEach((c, j) => buf.writeFloatLE(c, 84 + i * 50 + 12 + k * 12 + j * 4))));
+await page.click('.rtab:text-is("MESH")'); await W(150); await page.click('.rlabel:has-text("CREATE")'); await W(200);
+const [fc] = await Promise.all([page.waitForEvent('filechooser'), page.locator('.menu .mi', { has: page.locator('text="Insert Mesh"') }).first().click()]);
+await fc.setFiles({ name: 'block.stl', mimeType: 'model/stl', buffer: buf }); await W(2000);
+await page.click('.dialog .btn.ok'); await W(1000); await idle();
+await page.click('.rtab:text-is("SOLID")'); await W(300);
+await page.evaluate(() => { const id = window.__dw.props().map(b => b.id)[0]; window.__dw.select?.(id); });
+await page.keyboard.press('m'); await W(1200); await idle();
+await page.fill('#dx-rz', '90'); await W(400); await page.fill('#dx-dx', '100'); await W(800); await idle();
+await page.keyboard.press('Enter'); await W(1500); await idle();
+const mb = await page.evaluate(() => window.__dw.bbox());
+check((await state()).features.at(-1) === 'move:ok' && JSON.stringify(mb) === JSON.stringify([[90, -20, 0], [110, 20, 10]]), 'a mesh body stays moved and turned after Enter (' + JSON.stringify(mb) + ')');
 check(errors.length === 0, 'no page errors' + (errors.length ? ': ' + errors.slice(0, 3).join(' | ') : ''));
 await browser.close(); server.close();
 process.exit(failed ? 1 : 0);
