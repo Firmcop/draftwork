@@ -84,3 +84,43 @@ meshes 2.5 s and picking data 2.0 s (300 parts). For the container: parse 375 ms
 
 Not changed: the cold STEP parse and B-Rep transfer (OpenCascade's reader, in the worker). It is now the largest
 cold cost; replacing it would mean a different kernel, which the measurements do not justify yet.
+
+## v0.50: faster uploads of part-heavy files
+
+Ideas taken from how SketchUp, Fusion 360 and Rhino handle large imports; each was measured before it was kept.
+
+### Kept
+
+1. **Identical parts are read once** (like component definitions in SketchUp/Rhino blocks). After a STEP read, parts
+   with the same face/edge counts and size are compared: either OpenCascade reports them as the same shape at another
+   location, or every vertex matches at one fixed offset. The first part is meshed and its picking data computed; the
+   copies reuse both, moved into place. Copies stay ordinary bodies (each can be moved, cut or edited on its own).
+2. **Import options** in the Import dialog (like Fusion's and Rhino's import settings):
+   - *Leave out parts smaller than* (mm): skips fasteners and small hardware; the dialog says how many were left out.
+   - *Display quality* Coarse / Normal / Fine: coarse uses 3× the meshing tolerance; geometry stays exact.
+3. **No 25 MB limit**: files up to 400 MB are read (a note above 50 MB); above 300 parts a note points to the options.
+4. **The engine warms up** its STEP reader 2.5 s after start, so the first upload does not pay for loading it
+   (about −0.45 s on 300 parts).
+
+### Measured and dropped
+
+- **A native converter in the Windows app** (OpenCascade 7.6 and 7.8 compiled natively): 300 parts took parse
+  0.8–2.0 s + transfer 1.5–1.6 s, the same as the warm wasm engine. It adds an install step for no gain.
+- **Reading one file on several engines at once** (each helper reads a share of the top-level parts): on 4 cores the
+  parse is repeated on every engine, so the total did not drop (1000 parts: 6.66 s one engine, 6.54 s three).
+  Helpers still mesh unrelated parts of normal imports.
+
+### Before → after (ms, medians)
+
+Test machine (2 cores, software graphics), edit-ready:
+
+| File | Cold upload | Same file again | Reopen | Insert into a project |
+|---|---|---|---|---|
+| 300 parts | 8773 → 4700 | 4464 → 830 | 5054 → 1600 | 6035 → 870 |
+| 1000 parts (35 MB) | 19300 → 9800 | — | — | — |
+
+4-core runner (GitHub Actions, one engine), after: container 1457 / 582 / 1006 / 631;
+300 parts 2758 / 499 / 1018 / 518; 1000 parts 6664 / 1293 / 1746 / 1389.
+
+What remains in a cold upload is OpenCascade's STEP parse and transfer (1000 parts: 1.6 s + 3.2 s on 4 cores).
+The next step is to show a light preview of the file while that runs (idea 2 in the roadmap).

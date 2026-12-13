@@ -261,7 +261,6 @@ function engineHost(RCmod) {
         importShapes.delete('__warmup'); importInfo.delete('__warmup');
         return true;
       }
-      if (op === 'importpart') { brepProgress({ stage: 'import' }); return brepReadRoots(a.text, a.rank, a.count); }
       if (op === 'importbrep') brepProgress({ stage: 'cache' });
       if (op === 'importbrep') { importShapes.set(a.fileId, a.brep.map(s => RC.deserializeShape(s))); findInstances(importShapes.get(a.fileId)); dropCacheFrom(a.fileId); if (a.info) importInfo.set(a.fileId, a.info); return a.brep.length; }
       if (op === 'derivebrep') brepProgress({ stage: 'cache' });

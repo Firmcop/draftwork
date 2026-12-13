@@ -301,9 +301,7 @@ function importStepFile(file) {
       if (hit?.brep?.length) { busyProgress({ label: 'Loading ' + file.name + ' (read before)', done: 0, total: 0 }); n = await brepImportCached(fileId, hit.brep, hit.info); brepImportSTEP.info = hit.info || null; traceMark('engineImport'); }
       else {
         busyProgress({ label: 'Reading the STEP file (' + mb + ')', done: 0, total: 0 });
-        // big files only: measured on 4 cores, sharing the reading saved 0.9 s on a 35 MB file and nothing on smaller ones
-        if (enginePool.helpers.length && text.length > 10e6) n = await brepImportSTEPParallel(fileId, text, key).catch(() => null);
-        if (n == null) n = await brepImportSTEP(fileId, text, key);
+        n = await brepImportSTEP(fileId, text, key);   // (reading on several engines at once was measured on 4 cores: no gain, so one engine reads)
       }
       if (!n) { done(); toast('No solid bodies found in ' + file.name); return; }
       checkpoint();

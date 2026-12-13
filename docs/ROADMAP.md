@@ -27,6 +27,8 @@ Done
 - [x] Exact kernel runs in a Web Worker (falls back to the page when workers are blocked)
 - [x] Construction geometry: planes (offset, angle, mid, tangent, 3 points), axes (cylinder, edge, 2 points, 2 planes), points (vertex, centre, xyz); patterns and mirrors use them
 - [x] Modify: split body, split face, scale, align, replace face, thicken, boundary fill, pattern on path
+- [x] Faster uploads of part-heavy STEP files: identical parts read once, import options (leave out small parts, display quality), files up to 400 MB (v0.50)
+- [ ] Light preview of a STEP file while the exact geometry is read
 - [x] Create: coil, thread (cosmetic/modeled), rib, web, emboss/deboss
 - [x] Sketch point, text (embedded outline font), mirror, circular pattern, project model edges
 - [x] Create Form: subdivision cages (box, quadball, cylinder, torus, plane), cage point editing with symmetry

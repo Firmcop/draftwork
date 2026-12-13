@@ -18,6 +18,13 @@ message after the upload say which kind it is and what to do next.
 Cuts never apply to meshes directly: a cut that only reaches a mesh body says to convert it first. A cut that
 reaches a solid but removes nothing is reported as an error with the fix (usually: flip the direction).
 
+## Import options for large files
+
+The import step's dialog has **Import options**: *Leave out parts smaller than* (mm, by largest size; the dialog says
+how many parts were left out) and *Display quality* (Coarse, Normal, Fine — only the on-screen mesh changes; the
+geometry stays exact). Files up to 400 MB are accepted. Identical parts in a STEP file are read once and placed as
+copies; each copy is still its own body.
+
 ## Cutting openings in imported walls
 
 **Create Opening** (Solid › Create) works on any solid wall, imported or modelled:

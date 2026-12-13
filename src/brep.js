@@ -1401,35 +1401,6 @@ function brepRefHashes(rec, refs, kind) {
 // what an import holds, so the page can say what can be edited: solids (valid, repaired, or invalid) and
 // surfaces (faces that belong to no solid: a surface model, or the loose parts of a mixed file)
 const importInfo = new Map();
-// ---------- reading one STEP file on several engines at once ----------
-// Every engine parses the file, then converts only its share of the top-level parts (roots rank, rank+count, …).
-// The page puts the parts back in root order, which is the order a single engine produces, so body names match.
-async function brepReadRoots(text, rank, count) {
-  const oc = RC.getOC(), now = () => performance.now(), ph = {};
-  let t = now(); const name = 'part_' + rank + '_' + Math.random().toString(36).slice(2) + '.step';
-  oc.FS.writeFile('/' + name, typeof text === 'string' ? new TextEncoder().encode(text) : new Uint8Array(text));
-  const reader = new oc.STEPControl_Reader(), roots = [];
-  try {
-    if (reader.ReadFile(name) !== oc.IFSelect_ReturnStatus.IFSelect_RetDone) throw new Error('Failed to load STEP file');
-    ph.parse = now() - t; t = now();
-    const n = reader.NbRootsForTransfer();
-    for (let i = 1; i <= n; i++) {
-      if ((i - 1) % count !== rank) continue;
-      const before = reader.NbShapes(); reader.TransferRoot(i);
-      const after = reader.NbShapes(), solids = []; let faces = 0;
-      for (let k = before + 1; k <= after; k++) {
-        const s = RC.cast(reader.Shape(k));
-        try { for (const x of s.solids || []) solids.push(x); } catch (e) { }
-        const ex = new oc.TopExp_Explorer(s.wrapped, oc.TopAbs_ShapeEnum.TopAbs_FACE, oc.TopAbs_ShapeEnum.TopAbs_SOLID); if (ex.More()) faces++; ex.delete?.();
-      }
-      roots.push([i, solids, faces]);
-    }
-    ph.transfer = now() - t; t = now();
-    const out = roots.map(([i, solids, faces]) => [i, solids.map(s => s.serialize()), faces]);
-    ph.serialize = now() - t;
-    return { roots: out, n, phases: ph };
-  } finally { try { oc.FS.unlink('/' + name); } catch (e) { } reader.delete?.(); }
-}
 // ---------- identical parts in an import: meshed and analysed once, then placed ----------
 // An assembly repeats parts (bolts, panels, hinges). Instances of one part (same STEP part placed several times) and
 // exact copies moved elsewhere are found here; their display mesh and picking data come from the first one,
