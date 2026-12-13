@@ -76,7 +76,7 @@ function engineHost(RCmod) {
   function meshPayload(t, full) {
     const shape = shapeOf.get(t), orig = shape && cloneOrigin.get(shape), inst = orig && instanceOf.get(orig);
     if (inst && full) { const p = instancePayload(inst, t); if (p) return p; }
-    if (orig && full && protoUsers.has(orig)) return keepProto(orig, meshPayloadShape(shape, t, full, true));
+    if (orig && full && (protoUsers.has(orig) || instanceProtos.has(orig))) return keepProto(orig, meshPayloadShape(shape, t, full, true));
     return meshPayloadShape(shape, t, full);
   }
   // identical parts: the first one's mesh and picking data, placed with the instance's transform
@@ -174,16 +174,19 @@ function engineHost(RCmod) {
     // big ones (display only; exact geometry, measurements and exports are unchanged)
     brepTolFloor = modelTolFloor(res);
     let mine = need;
-    if (a.progressive && need.length > 24) { out.pending = need; mine = []; }
+    // identical parts are placed copies of one mesh here: they stay on this engine (a helper would mesh each again)
+    const isInst = t => { const o = cloneOrigin.get(shapeOf.get(t)); return !!(o && (instanceOf.get(o) || protoUsers.has(o) || instanceProtos.has(o))); };
+    if (a.progressive && need.length > 24) { out.pending = need; out.pendingInst = need.filter(isInst); mine = []; }
     else if (a.helpers > 0 && need.length >= 4) {
       let t1 = performance.now();
-      const items = need.map(t => ({ tok: t, brep: shapeOf.get(t).serialize() }));
+      const local = need.filter(isInst), rest = need.filter(t => !isInst(t));
+      const items = rest.map(t => ({ tok: t, brep: shapeOf.get(t).serialize() }));
       tAdd('serialize', performance.now() - t1);
       const total = items.reduce((s, x) => s + x.brep.length, 0), share = total / (a.helpers + 1);
       items.sort((x, y) => y.brep.length - x.brep.length);
       const keep = [], away = []; let acc = 0;
       for (const x of items) { if (acc + x.brep.length / 2 <= share) { keep.push(x.tok); acc += x.brep.length; } else away.push(x); }
-      mine = keep; out.deferred = away;
+      mine = [...local, ...keep]; out.deferred = away;
     }
     out.meshes = mine.map((t, k) => { if (mine.length > 3) brepProgress({ stage: 'view', done: k, total: mine.length }); return meshPayload(t, true); }).filter(Boolean);
     out.meshData = [];

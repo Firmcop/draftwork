@@ -1436,6 +1436,7 @@ async function brepReadRoots(text, rank, count) {
 // transformed. The exact geometry of every part stays its own (cuts, measurements and exports use it).
 const instanceOf = new WeakMap();   // import shape → { proto: shape, m: [16] column-major, maps proto → this shape }
 const cloneOrigin = new WeakMap();  // body shape in a rebuild → the import shape it was cloned from
+const instanceProtos = new WeakSet(); // import shapes that other parts are copies of
 function trsfMatrix(tr) {           // gp_Trsf → column-major 4×4
   const m = new Array(16).fill(0); m[15] = 1;
   for (let r = 1; r <= 3; r++) for (let c = 1; c <= 4; c++) m[(c - 1) * 4 + (r - 1)] = tr.Value(r, c);
@@ -1480,7 +1481,7 @@ function findInstances(shapes) {
           m = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, d[0], d[1], d[2], 1];
       } catch (e) { m = null; }
     }
-    if (m) { instanceOf.set(s, { proto: proto.s, m }); found++; }
+    if (m) { instanceOf.set(s, { proto: proto.s, m }); instanceProtos.add(proto.s); found++; }
     else list.push({ s, lo: fi.lo });   // same size, different part: a prototype of its own
   }
   return found;
