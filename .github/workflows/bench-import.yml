@@ -2,9 +2,6 @@
 name: Import benchmark
 
 on:
-  push:
-    branches: [native-import]
-    paths: ['src/**', 'tests/bench/**', '.github/workflows/bench-import.yml']
   workflow_dispatch:
     inputs:
       trials:
