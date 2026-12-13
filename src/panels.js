@@ -547,6 +547,13 @@ function featureFields(f, idx) {
         h('dt', {}, 'Bodies'), h('dd', {}, String([...result.bodies.values()].filter(b => b.feature === f.id).length))),
         h('p', { class: 'note' }, 'Imported geometry is fixed. Add features after it to change it.')));
       if (file?.info) out.push(section_('What it is', kindNote(stepKind(file.info))));
+      // import options: fewer parts and lighter display make big assemblies faster to show and work with
+      const st = statusOf(f.id).info;
+      out.push(section_('Import options',
+        exField('Leave out parts smaller than', f, 'skipSmaller', 'mm', { min: 0 }),
+        segField('Display quality', f, 'quality', [['coarse', 'Coarse'], ['normal', 'Normal'], ['fine', 'Fine']]),
+        h('p', { class: 'note', id: 'imp-skipped' }, st?.skipped ? `${st.skipped} of ${st.parts} parts left out (bolts, nuts and other small parts). Set 0 to bring them back.` : 'Small parts such as fasteners can be left out to show large assemblies faster; nothing is deleted from the file.'),
+        h('p', { class: 'note' }, 'Display quality changes only how curved faces are drawn: measurements, cuts and exports always use the exact geometry.')));
       break;
     }
     case 'remove': {

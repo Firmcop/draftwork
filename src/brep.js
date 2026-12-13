@@ -1217,7 +1217,17 @@ function brepStep(f, out) {
       const shapes = importShapes.get(f.file);
       if (!shapes) throw new Error(f.file ? 'Reading the imported file…' : 'The imported file is missing');
       if (!shapes.length) throw new Error('The file has no solid bodies');
-      shapes.forEach((s, k) => { const c = T(s.clone()); cloneOrigin.set(c, s); bNew(out, f.id + (k ? ':' + k : ''), c, f.id); });
+      // import options: leave out parts smaller than a size (fasteners), and the display quality (display only)
+      const minSize = Math.max(0, +f.skipSmaller || 0), q = { coarse: 3, fine: 0.4 }[f.quality] || 1;
+      let skipped = 0;
+      shapes.forEach((s, k) => {
+        if (minSize > 0) { try { const [a, b] = s.boundingBox.bounds; if (Math.max(b[0] - a[0], b[1] - a[1], b[2] - a[2]) < minSize) { skipped++; return; } } catch (e) { } }
+        const c = T(s.clone()); cloneOrigin.set(c, s);
+        if (q !== 1) { displayScale.set(c, q); displayScale.set(s, q); }
+        bNew(out, f.id + (k ? ':' + k : ''), c, f.id);
+      });
+      if (skipped && skipped === shapes.length) throw new Error(`Every part is smaller than ${minSize} mm: lower "Leave out parts smaller than"`);
+      out.lastInfo = { parts: shapes.length, skipped };
     } else if (f.type === 'pattern' || f.type === 'mirror') {
       const src = out.tools.get(f.source);
       if (!src) throw new Error('Choose a feature that comes before this one');
@@ -1323,6 +1333,8 @@ function brepCollect(cacheArr, res) {
 
 // ---- display meshes for B-rep shapes (computed lazily, cached on the record) ----
 let brepTolFloor = 0;
+// display quality per body (import option): coarse ×3, fine ×0.4 of the usual tolerances
+const displayScale = new WeakMap();
 // the model's size sets a floor for the display tolerance: 1/20000 of the model (0.3 mm on a 6 m container)
 function modelTolFloor(res) {
   let lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
@@ -1334,7 +1346,7 @@ function brepMeshOf(rec) {
   if (rec._mesh) return rec._mesh;
   const s = rec.shape;
   let size = 100; try { const [a, b] = s.boundingBox.bounds; size = Math.max(b[0] - a[0], b[1] - a[1], b[2] - a[2]); } catch (e) { }
-  const tol = Math.max(Math.min(0.1, Math.max(0.01, size / 2000)), brepTolFloor), opts = { tolerance: tol, angularTolerance: 0.35 };   // ~18 segments per circle; 0.25 doubled meshing time
+  const dq = displayScale.get(s) || 1, tol = Math.max(Math.min(0.1, Math.max(0.01, size / 2000)), brepTolFloor) * dq, opts = { tolerance: tol, angularTolerance: dq > 1 ? 0.6 : dq < 1 ? 0.2 : 0.35 };   // ~18 segments per circle at normal quality; 0.25 doubled meshing time
   const m = s.mesh(opts), em = s.meshEdges(opts);
   const display = new THREE.BufferGeometry();
   display.setAttribute('position', new THREE.Float32BufferAttribute(m.vertices, 3));

@@ -310,7 +310,7 @@ function importStepFile(file) {
       const f = { id: uid(), type: 'import', name: file.name.replace(/\.(step|stp)$/i, ''), file: fileId };
       insertFeature(f); await doRegen(); done(); whenRebuilt().then(() => setView('fit'));   // fit once every part has its mesh
       const k = stepKind(brepImportSTEP.info);
-      toast(`Imported ${n} bod${n === 1 ? 'y' : 'ies'} from ${file.name}` + (k ? `: ${k.text}. ${k.next}` : ''));
+      toast(`Imported ${n} bod${n === 1 ? 'y' : 'ies'} from ${file.name}` + (k ? `: ${k.text}. ${k.next}` : '') + (n > 300 ? ' Many parts: double-click the import step to leave out small parts or use coarse display.' : ''));
       if (brepImportSTEP.info?.checked) traceMark('checked'); else checkImportLater(fileId, key);
       const first = [...result.bodies.keys()].find(id => String(result.bodies.get(id)?.feature).split(':')[0] === f.id);
       if (first) { selBody = first; updateScene(); setHint('Imported. Press M (or Modify › Move/Copy) to move or rotate it: drag the arrows and rings, or type exact values.'); }

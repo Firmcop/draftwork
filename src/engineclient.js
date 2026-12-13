@@ -171,7 +171,7 @@ async function startEngine() {
   if (typeof WebAssembly !== 'object') throw new Error('WebAssembly is not available');
   const urls = libURLs(), wasm = new URL('engine/occ-gz.wasm', location.href).href, wasmPlain = new URL('engine/occ.wasm', location.href).href;
   if (typeof Worker === 'function' && !/[?&]inline-engine\b/.test(location.search)) {
-    try { await startWorker(urls, wasm, wasmPlain); setTimeout(() => startHelpers(urls, wasm, wasmPlain), 1500); return 'worker'; }
+    try { await startWorker(urls, wasm, wasmPlain); setTimeout(() => startHelpers(urls, wasm, wasmPlain), 1500); setTimeout(() => { if (!importTrace.active || importTrace.marks.checked != null || importTrace.kind === 'reopen') engineCall('warmup', {}).catch(() => { }); }, 2500); return 'worker'; }
     catch (e) { console.warn('Engine worker unavailable, running on the page:', e); }
   }
   globalThis.brepProgressPost = engineProgress; engineInline = await engineFactory(urls); engineMode = 'inline';
