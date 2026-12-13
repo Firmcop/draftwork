@@ -46,6 +46,11 @@ const bb = await page.evaluate(() => window.__dw.bbox());
 check(JSON.stringify(bb) === JSON.stringify([[-3029, -1219, 0], [3029, 1219, 2591]]), 'correct size and orientation: 6058 × 2438 × 2591 mm, Z up (' + JSON.stringify(bb) + ')');
 check((await page.evaluate(() => window.__dw.importTrace())).data.cache === 'miss', 'first import of this file parses it');
 const v0 = await vols();
+// identical parts (the four corner posts, the rails) are drawn from one mesh, placed: each must be where its solid is
+const posts = await Promise.all([[2954, 1144], [2954, -1144], [-2954, 1144], [-2954, -1144]].map(([x, y]) => ray([x, y, 3000], [0, 0, -1])));
+check(posts.every(h => h && Math.abs(h.dist - 409) < 1) && new Set(posts.map(h => h.id)).size === 4, 'each corner post is drawn at its own corner (one mesh, four placements): ' + JSON.stringify(posts));
+const instancesUsed = (await page.evaluate(() => window.__dw.importTrace())).data.engine?.instances;
+check(instancesUsed >= 7, `identical parts found in the file: ${instancesUsed}`);
 
 // door 900 × 2100 and window 1200 × 1000 in the right side wall (outside face y = −1219), with Create Sketch + Extrude Cut
 const before = await ray([36, -1500, 1200], [0, 1, 0]), rightWall = before?.id;
@@ -84,6 +89,15 @@ through = await ray([36, -1500, 1200], [0, 1, 0]);
 check(through?.id !== rightWall, 'the door opening goes through after reopening');
 check((await page.evaluate(() => window.__dw.importTrace())).marks.cacheLoaded != null, 'reopening reads the cached solids, not the STEP file');
 
+// import options: leave out parts smaller than 3 m (posts, door leaves, end-wall pieces), then bring them back
+const impId = (await page.evaluate(() => window.__dw.doc())).features.find(f => f.type === 'import').id;
+await page.evaluate(id => window.__dw.edit(id), impId); await W(800);
+await page.fill('#dx-skipSmaller', '3000'); await W(800); await idle(); await W(500);
+const fewer = (await state()).bodies.length;
+check(fewer > 0 && fewer < 19 && /parts left out/.test(await page.textContent('#imp-skipped')), `leaving out parts under 3 m keeps ${fewer} of 19 parts and says how many were left out`);
+await page.fill('#dx-skipSmaller', '0'); await W(800); await idle();
+await page.click('.dialog .btn.ok'); await W(800); await idle();
+check((await state()).bodies.length === 19 && Math.abs((await vols())[rightWall] - v3[rightWall]) < 1e-3, 'set back to 0: all 19 parts again, the openings unchanged');
 // a broken file: an error, the document unchanged; then a retry with the good file into the same project
 const nBefore = (await state()).features.length, bodiesBefore = (await state()).bodies.length;
 await page.setInputFiles('#stepInput', broken); await W(4000); await idle();
@@ -95,6 +109,12 @@ const v4 = await vols();
 check(Object.keys(v3).every(id => Math.abs(v3[id] - v4[id]) < 1e-3), 'inserting the container again keeps the existing parts (and their openings) unchanged');
 check((await page.evaluate(() => window.__dw.importTrace())).data.cache === 'hit', 'the same file imported again comes from the cache (no parsing)');
 
+// picking on an identical part uses its placed picking data: a sketch on the top of a corner post sits on that top
+await page.click('.rbtn[aria-label^="Create Sketch"]'); await W(400);
+const top = await sc(-2954, -1144, 2591); await page.mouse.move(top.x, top.y); await W(150); await page.mouse.click(top.x, top.y); await W(1500);
+const skf = (await page.evaluate(() => window.__dw.doc())).features.at(-1);
+const z = typeof skf.plane === 'object' ? skf.plane.o?.[2] : (skf.plane === 'XY' ? (skf.flip ? -1 : 1) * skf.offset : null);
+check(skf.type === 'sketch' && Math.abs(Math.abs(z) - 2591) < 1e-6, 'a sketch on the top face of a corner post (an identical part) sits on that face (z = ' + z + ')');
 check(errors.length === 0, 'no page errors' + (errors.length ? ': ' + errors.slice(0, 3).join(' | ') : ''));
 await ctx.close(); server.close(); fs.rmSync(prof, { recursive: true, force: true });
 process.exit(failed ? 1 : 0);

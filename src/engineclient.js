@@ -92,8 +92,9 @@ async function meshOnHelpers(items) {
 let streamGen = 0;
 const streamPending = new Set();
 const streamState = { total: 0, done: 0, running: false };
-async function streamMeshes(toks) {
-  const gen = ++streamGen, queue = toks.slice(), total = toks.length;
+async function streamMeshes(toks, inst = []) {
+  // identical parts first, on the main engine only (it places copies of one mesh); helpers take the other parts
+  const instSet = new Set(inst), mainQueue = toks.filter(t => instSet.has(t)), gen = ++streamGen, queue = toks.filter(t => !instSet.has(t)), total = toks.length;
   streamPending.clear(); toks.forEach(t => streamPending.add(t));
   streamState.total = total; streamState.done = 0; streamState.running = true;
   const BATCH = toks.length > 200 ? 16 : 8;
@@ -103,8 +104,8 @@ async function streamMeshes(toks) {
   const showNow = () => { showTimer = null; lastShow = performance.now(); if (gen !== streamGen) return; fillShownMeshes(); if (typeof requestRender === 'function') requestRender(); };
   const show = () => { if (showTimer) return; const wait = Math.max(0, 350 - (performance.now() - lastShow)); showTimer = setTimeout(showNow, wait); };
   const worker = async (h) => {
-    while (queue.length && gen === streamGen) {
-      const chunk = queue.splice(0, BATCH);
+    while ((queue.length || (!h && mainQueue.length)) && gen === streamGen) {
+      const chunk = !h && mainQueue.length ? mainQueue.splice(0, BATCH * 4) : queue.splice(0, BATCH);
       try {
         let meshes;
         if (!h) { const r = await engineCall('meshbatch', { toks: chunk }); meshes = r.meshes; tolFloor ??= r.tolFloor; }
@@ -171,7 +172,7 @@ async function startEngine() {
   if (typeof WebAssembly !== 'object') throw new Error('WebAssembly is not available');
   const urls = libURLs(), wasm = new URL('engine/occ-gz.wasm', location.href).href, wasmPlain = new URL('engine/occ.wasm', location.href).href;
   if (typeof Worker === 'function' && !/[?&]inline-engine\b/.test(location.search)) {
-    try { await startWorker(urls, wasm, wasmPlain); setTimeout(() => startHelpers(urls, wasm, wasmPlain), 1500); return 'worker'; }
+    try { await startWorker(urls, wasm, wasmPlain); setTimeout(() => startHelpers(urls, wasm, wasmPlain), 1500); setTimeout(() => { if (!importTrace.active || importTrace.marks.checked != null || importTrace.kind === 'reopen') engineCall('warmup', {}).catch(() => { }); }, 2500); return 'worker'; }
     catch (e) { console.warn('Engine worker unavailable, running on the page:', e); }
   }
   globalThis.brepProgressPost = engineProgress; engineInline = await engineFactory(urls); engineMode = 'inline';
@@ -232,7 +233,7 @@ async function engineRegen(features, rollback) {
   if (r.derived?.length) engineCall('derived', { keys: r.derived }).then(list => { for (const [k, brep] of list) if (brep.length) { payloadSave('res:' + k, brep); derivedLoaded.add(k); } }).catch(() => { });
   r.meshes.forEach(ingestMesh);
   if (r.deferred?.length) (await meshOnHelpers(r.deferred)).forEach(ingestMesh);
-  if (r.pending?.length) streamMeshes(r.pending);   // many new bodies: shown at once, filled in batch by batch
+  if (r.pending?.length) streamMeshes(r.pending, r.pendingInst || []);   // many new bodies: shown at once, filled in batch by batch
   if (features.every(f => f.type !== 'import' || importsRead.has(f.file))) { traceMark('regenDone'); setTimeout(traceProgress, 0); }   // the rebuild that has the imported bodies
   // joints, drawing references and CAM setups read face/edge data as soon as the rebuild finishes: fetch it first for those
   if (sigsNeededNow()) await sigsDrained();
