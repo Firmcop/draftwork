@@ -2,6 +2,9 @@
 name: Import benchmark
 
 on:
+  push:
+    branches: [native-import]
+    paths: ['src/**', 'tests/bench/**', '.github/workflows/bench-import.yml']
   workflow_dispatch:
     inputs:
       trials:
@@ -25,9 +28,9 @@ jobs:
       - name: Generate the 1000-part file
         run: node tests/bench/make-fixtures.mjs --big
       - name: One engine
-        run: node tests/bench/bench-import.mjs tests/bench/fixtures/container20.step tests/bench/fixtures/parts300.step tests/bench/fixtures/parts1000.step --trials ${{ inputs.trials }} --helpers 0 --out bench-1engine.json | tee bench-1engine.txt
+        run: node tests/bench/bench-import.mjs tests/bench/fixtures/container20.step tests/bench/fixtures/parts300.step tests/bench/fixtures/parts1000.step --trials ${{ inputs.trials || '3' }} --helpers 0 --out bench-1engine.json | tee bench-1engine.txt
       - name: Main engine + 2 helpers
-        run: node tests/bench/bench-import.mjs tests/bench/fixtures/container20.step tests/bench/fixtures/parts300.step tests/bench/fixtures/parts1000.step --trials ${{ inputs.trials }} --helpers 2 --port 5291 --out bench-3engines.json | tee bench-3engines.txt
+        run: node tests/bench/bench-import.mjs tests/bench/fixtures/container20.step tests/bench/fixtures/parts300.step tests/bench/fixtures/parts1000.step --trials ${{ inputs.trials || '3' }} --helpers 2 --port 5291 --out bench-3engines.json | tee bench-3engines.txt
       - run: nproc
       - uses: actions/upload-artifact@v4
         with:
