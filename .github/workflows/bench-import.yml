@@ -1,0 +1,35 @@
+# Manual STEP import benchmark on a GitHub runner (4 cores): one engine vs helper engines.
+name: Import benchmark
+
+on:
+  workflow_dispatch:
+    inputs:
+      trials:
+        description: Trials per workflow
+        default: '3'
+
+jobs:
+  bench:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - run: npm run build
+      - run: node tests/bench/make-fixtures.mjs
+      - name: Generate the 1000-part file
+        run: node tests/bench/make-fixtures.mjs --big
+      - name: One engine
+        run: node tests/bench/bench-import.mjs tests/bench/fixtures/container20.step tests/bench/fixtures/parts300.step tests/bench/fixtures/parts1000.step --trials ${{ inputs.trials || '3' }} --helpers 0 --out bench-1engine.json | tee bench-1engine.txt
+      - name: Main engine + 2 helpers
+        run: node tests/bench/bench-import.mjs tests/bench/fixtures/container20.step tests/bench/fixtures/parts300.step tests/bench/fixtures/parts1000.step --trials ${{ inputs.trials || '3' }} --helpers 2 --port 5291 --out bench-3engines.json | tee bench-3engines.txt
+      - run: nproc
+      - uses: actions/upload-artifact@v4
+        with:
+          name: import-benchmark
+          path: bench-*
