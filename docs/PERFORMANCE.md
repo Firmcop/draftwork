@@ -124,3 +124,29 @@ Test machine (2 cores, software graphics), edit-ready:
 
 What remains in a cold upload is OpenCascade's STEP parse and transfer (1000 parts: 1.6 s + 3.2 s on 4 cores).
 The next step is to show a light preview of the file while that runs (idea 2 in the roadmap).
+
+## v0.51: a real 40 ft container (SolidWorks STEP, 21.6 MB, 219 parts)
+
+Measured on the 2-core test machine, edit-ready (every part drawn and selectable), medians of 3:
+
+| Workflow | v0.50 | v0.51 |
+|---|---|---|
+| First upload | 33.8 s | 20.9 s |
+| Same file again | 25.8 s | 2.5 s |
+| Reopen the project | 24.2 s | 2.8 s |
+| Insert into a populated project | 24.7 s | 2.2 s |
+
+What the file showed:
+
+1. **replicad lists faces and edges quadratically**: `shape.faces` / `shape.edges` drop duplicates by comparing each
+   item with every earlier one (`IsSame`). Parts with thousands of edges made this 7.2 s for the file. Draftwork
+   now replaces both getters with a hash-bucket version (same items, same order): 0.16 s.
+2. **Finding identical parts** used those lists and replicad's optimal bounding box (8.2 s). It now groups by plain
+   topology counts and the vertices' extent: 0.3 s, and finds 111 copies.
+3. **Meshes and picking data are kept with the cached solids** (`stepmesh1:` payloads, one entry per distinct part,
+   with the display tolerance it was made at). Reopening or importing the file again places them instead of meshing
+   (6.8 s) and computing picking data and mass properties (8.5 s). A changed display quality or model tolerance
+   rebuilds the affected parts.
+
+Still in a first upload: OpenCascade's STEP transfer (6.4 s), mass properties of each distinct part (4.2 s), picking
+data (4.4 s) and meshing (2.3 s).

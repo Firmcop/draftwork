@@ -1,6 +1,29 @@
 // ===== Exact (B-rep) kernel on OpenCascade via replicad =====
 // Same feature model and output shape as the mesh kernel, plus fillet / chamfer / shell.
 let RC = null;                          // replicad namespace once the engine has loaded
+// replicad's shape.faces / shape.edges remove duplicates by comparing each item with every earlier one (quadratic: 7 s
+// for the faces and edges of a 219-part container). Same items in the same order, deduplicated through hash buckets.
+function fastTopology(R) {
+  let p = R.Solid.prototype; while (p && !Object.getOwnPropertyDescriptor(p, 'faces')) p = Object.getPrototypeOf(p);
+  if (!p || p.__dwFastTopo) return;
+  const list = (shape, kind, Ctor) => {
+    const oc = R.getOC(), ta = oc.TopAbs_ShapeEnum, ex = new oc.TopExp_Explorer(shape, ta[kind], ta.TopAbs_SHAPE);
+    const out = [], buckets = new Map();
+    try {
+      while (ex.More()) {
+        const it = ex.Current(), h = oc.ReplicadShapeHasher.HashCode(it, 2147483647);
+        let b = buckets.get(h);
+        if (!b) buckets.set(h, b = []);
+        if (!b.some(x => x.IsSame(it))) { b.push(it); out.push(new Ctor(kind === 'TopAbs_FACE' ? oc.TopoDS.Face(it) : oc.TopoDS.Edge(it))); }
+        ex.Next();
+      }
+    } finally { ex.delete(); }
+    return out;
+  };
+  Object.defineProperty(p, 'faces', { configurable: true, get() { return list(this.wrapped, 'TopAbs_FACE', R.Face); } });
+  Object.defineProperty(p, 'edges', { configurable: true, get() { return list(this.wrapped, 'TopAbs_EDGE', R.Edge); } });
+  p.__dwFastTopo = true;
+}
 const brepTracked = new Set();          // every OCC shape this kernel created and may store
 const T = s => { if (s) brepTracked.add(s); return s; };
 function occMsg(e) {
@@ -1342,11 +1365,17 @@ function modelTolFloor(res) {
   const size = Math.max(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]);
   return isFinite(size) && size > 1000 ? Math.min(2, size / 20000) : 0;
 }
+// display tolerances of a shape: size-based, the model's floor, the import's display quality
+const meshSize = new WeakMap();
+function meshTolOf(s) {
+  let size = meshSize.get(s);
+  if (size == null) { size = 100; try { const [a, b] = s.boundingBox.bounds; size = Math.max(b[0] - a[0], b[1] - a[1], b[2] - a[2]); } catch (e) { } meshSize.set(s, size); }
+  const dq = displayScale.get(s) || 1, tol = Math.max(Math.min(0.1, Math.max(0.01, size / 2000)), brepTolFloor) * dq;
+  return { tolerance: tol, angularTolerance: dq > 1 ? 0.6 : dq < 1 ? 0.2 : 0.35 };   // ~18 segments per circle at normal quality; 0.25 doubled meshing time
+}
 function brepMeshOf(rec) {
   if (rec._mesh) return rec._mesh;
-  const s = rec.shape;
-  let size = 100; try { const [a, b] = s.boundingBox.bounds; size = Math.max(b[0] - a[0], b[1] - a[1], b[2] - a[2]); } catch (e) { }
-  const dq = displayScale.get(s) || 1, tol = Math.max(Math.min(0.1, Math.max(0.01, size / 2000)), brepTolFloor) * dq, opts = { tolerance: tol, angularTolerance: dq > 1 ? 0.6 : dq < 1 ? 0.2 : 0.35 };   // ~18 segments per circle at normal quality; 0.25 doubled meshing time
+  const s = rec.shape, opts = meshTolOf(s);
   const m = s.mesh(opts), em = s.meshEdges(opts);
   const display = new THREE.BufferGeometry();
   display.setAttribute('position', new THREE.Float32BufferAttribute(m.vertices, 3));
@@ -1414,25 +1443,36 @@ function trsfMatrix(tr) {           // gp_Trsf → column-major 4×4
   return m;
 }
 // every vertex (or an even sample of 400 on big parts): copies must match vertex for vertex
-function shapeVerts(s, max = 400) {
+function shapeVertsAll(s) {
   const oc = RC.getOC(), ex = new oc.TopExp_Explorer(s.wrapped, oc.TopAbs_ShapeEnum.TopAbs_VERTEX, oc.TopAbs_ShapeEnum.TopAbs_SHAPE);
   const all = []; while (ex.More()) { const p = oc.BRep_Tool.Pnt(oc.TopoDS.Vertex(ex.Current())); all.push([p.X(), p.Y(), p.Z()]); p.delete?.(); ex.Next(); } ex.delete?.();
+  return all;
+}
+function shapeVerts(s, max = 400, all = shapeVertsAll(s)) {
   if (all.length <= max) return all;
   const step = all.length / max, out = []; for (let i = 0; i < max; i++) out.push(all[Math.floor(i * step)]); out.push(all[all.length - 1]); return out;
 }
+function topoCount(s, kind) {
+  const oc = RC.getOC(), ex = new oc.TopExp_Explorer(s.wrapped, oc.TopAbs_ShapeEnum[kind], oc.TopAbs_ShapeEnum.TopAbs_SHAPE);
+  let n = 0; while (ex.More()) { n++; ex.Next(); } ex.delete?.(); return n;
+}
 function findInstances(shapes) {
   let found = 0;
-  const oc = RC.getOC(), groups = new Map();
+  const groups = new Map();
+  // grouping key from plain topology counts and the vertices' extent (replicad's faces/edges lists and bounding box
+  // cost 7 s on a 219-part container; these cost 0.2 s)
   const info = s => {
-    let nf = 0, ne = 0; try { nf = s.faces.length; ne = s.edges.length; } catch (e) { }
-    const [lo, hi] = s.boundingBox.bounds, ext = hi.map((v, i) => v - lo[i]);
-    return { key: [nf, ne, ...ext.map(v => v.toPrecision(9))].join('|'), lo };
+    const all = shapeVertsAll(s), lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
+    for (const p of all) for (let k = 0; k < 3; k++) { if (p[k] < lo[k]) lo[k] = p[k]; if (p[k] > hi[k]) hi[k] = p[k]; }
+    if (!all.length) throw new Error('no vertices');
+    const ext = hi.map((v, i) => v - lo[i]);
+    return { key: [topoCount(s, 'TopAbs_FACE'), topoCount(s, 'TopAbs_EDGE'), all.length, ...ext.map(v => v.toPrecision(9))].join('|'), lo, verts: shapeVerts(s, 400, all) };
   };
   for (const s of shapes) {
     if (isSurfaceShape(s)) continue;
     let fi; try { fi = info(s); } catch (e) { continue; }
     const list = groups.get(fi.key);
-    if (!list) { groups.set(fi.key, [{ s, lo: fi.lo }]); continue; }
+    if (!list) { groups.set(fi.key, [{ s, lo: fi.lo, verts: fi.verts }]); continue; }
     const proto = list[0];
     let m = null;
     // the same part placed again: shared geometry, the placement is the location difference
@@ -1446,14 +1486,13 @@ function findInstances(shapes) {
     if (!m) {
       const d = fi.lo.map((v, i) => v - proto.lo[i]);
       try {
-        proto.verts ||= shapeVerts(proto.s);
-        const vs = shapeVerts(s), size = Math.max(1, ...fi.lo.map(Math.abs));
+        const vs = fi.verts, size = Math.max(1, ...fi.lo.map(Math.abs));
         if (vs.length === proto.verts.length && vs.every((p, i) => p.every((x, k) => Math.abs(x - proto.verts[i][k] - d[k]) < 1e-7 * size + 1e-9)))
           m = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, d[0], d[1], d[2], 1];
       } catch (e) { m = null; }
     }
     if (m) { instanceOf.set(s, { proto: proto.s, m }); instanceProtos.add(proto.s); found++; }
-    else list.push({ s, lo: fi.lo });   // same size, different part: a prototype of its own
+    else list.push({ s, lo: fi.lo, verts: fi.verts });   // same size, different part: a prototype of its own
   }
   return found;
 }

@@ -108,6 +108,8 @@ await page.waitForFunction(n => window.__dw.state().bodies.length === n, bodiesB
 const v4 = await vols();
 check(Object.keys(v3).every(id => Math.abs(v3[id] - v4[id]) < 1e-3), 'inserting the container again keeps the existing parts (and their openings) unchanged');
 check((await page.evaluate(() => window.__dw.importTrace())).data.cache === 'hit', 'the same file imported again comes from the cache (no parsing)');
+const tInsert = await page.evaluate(() => window.__dw.engineTimings());
+check((await page.evaluate(() => window.__dw.importTrace())).data.meshCache === 'hit' && tInsert.meshFromCache >= 7, `its display meshes and picking data come from the cache too (${tInsert.meshFromCache} parts not meshed again)`);
 
 // picking on an identical part uses its placed picking data: a sketch on the top of a corner post sits on that top
 await page.click('.rbtn[aria-label^="Create Sketch"]'); await W(400);
@@ -115,6 +117,13 @@ const top = await sc(-2954, -1144, 2591); await page.mouse.move(top.x, top.y); a
 const skf = (await page.evaluate(() => window.__dw.doc())).features.at(-1);
 const z = typeof skf.plane === 'object' ? skf.plane.o?.[2] : (skf.plane === 'XY' ? (skf.flip ? -1 : 1) * skf.offset : null);
 check(skf.type === 'sketch' && Math.abs(Math.abs(z) - 2591) < 1e-6, 'a sketch on the top face of a corner post (an identical part) sits on that face (z = ' + z + ')');
+// reopening: the saved meshes of the imported parts are used; the cut walls are rebuilt
+await W(2500); const v5 = await vols();
+await page.keyboard.press('Escape'); await W(300); await page.keyboard.press('Escape'); await W(2500);
+await page.reload(); await engine(); await editReady('reopen'); await idle(); await W(800);
+const tReopen = await page.evaluate(() => window.__dw.engineTimings()), v6 = await vols();
+check((await page.evaluate(() => window.__dw.importTrace())).data.meshCache === 'hit' && tReopen.meshFromCache > 0, `reopening uses the saved meshes of imported parts (${tReopen.meshFromCache})`);
+check(Object.keys(v5).length === Object.keys(v6).length && Object.keys(v5).every(id => Math.abs(v5[id] - v6[id]) < 1e-3), 'after reopening every part (and every opening) is the same');
 check(errors.length === 0, 'no page errors' + (errors.length ? ': ' + errors.slice(0, 3).join(' | ') : ''));
 await ctx.close(); server.close(); fs.rmSync(prof, { recursive: true, force: true });
 process.exit(failed ? 1 : 0);

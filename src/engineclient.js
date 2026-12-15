@@ -127,7 +127,8 @@ async function streamMeshes(toks, inst = []) {
   streamState.running = false;
   setTimeout(traceProgress, 0);
   if (typeof mpCache !== 'undefined') mpCache = null;   // totals include the streamed parts
-  for (const t of toks) if (shapeData.get(t) && !shapeData.get(t).p.fsig) sigQueue.push(t);
+  // every part still without picking data, including ones that arrived from another rebuild while this one streamed
+  for (const [t, d] of shapeData) if (!d.p.fsig && !sigQueue.includes(t)) sigQueue.push(t);
   pumpSigs();
   if (typeof renderInfo === 'function') renderInfo();
   if (typeof $ === 'function' && !regenRunning) { $('#busy').hidden = true; busyRender(); }
@@ -283,7 +284,29 @@ async function brepImportSTEP(fileId, text, key) {
   brepImportSTEP.info = r?.info || null;
   return r?.n ?? r;
 }
-async function brepImportCached(fileId, brep, info) { const n = await engineCall('importbrep', { fileId, brep, info }); importsRead.add(fileId); traceMark('cacheLoaded'); return n; }
+async function brepImportCached(fileId, brep, info, key) {
+  const saved = key ? await cachedPayload(meshCacheKey(key)) : null;
+  const n = await engineCall('importbrep', { fileId, brep, info, meshes: saved?.meshes?.length === brep.length ? saved.meshes : null });
+  importsRead.add(fileId); traceMark('cacheLoaded'); traceData('meshCache', saved ? 'hit' : key ? 'miss' : 'no key'); return n;
+}
+// display meshes and picking data of an import's parts, kept next to its cached solids (reopening or importing the
+// same file again then skips meshing: Fusion and SketchUp keep display data with the file the same way). Saved
+// once every part is drawn and selectable after the geometry check; placed copies are left out (made from the first).
+const meshCacheKey = key => key.replace(/^step:/, 'stepmesh1:');
+async function saveImportMeshes(fileId, key) {
+  if (!key || await cachedPayload(meshCacheKey(key))) return;
+  for (let tries = 0; tries < 600; tries++) {
+    await new Promise(r => setTimeout(r, 500));
+    let r; try { r = await engineCall('importtoks', { fileId }); } catch (e) { return; }
+    if (!r?.parts?.length) return;
+    const ds = r.parts.map(([i, t]) => [i, shapeData.get(t)?.p]);
+    if (!ds.every(([, p]) => p?.idx && p.fsig && p.esig)) continue;
+    const meshes = new Array(r.n).fill(null);
+    for (const [i, p] of ds) if (p.tol > 0) meshes[i] = { p: { tol: p.tol, pos: p.pos, nrm: p.nrm, idx: p.idx, triFace: p.triFace, seg: p.seg, segEdge: p.segEdge, props: p.props, fsig: p.fsig, esig: p.esig } };
+    payloadSave(meshCacheKey(key), { meshes });
+    return;
+  }
+}
 async function cachedPayload(key) {
   if (payloadMap().has(key)) return payloadMap().get(key);
   try { const rec = await libTx('payloads', 'readonly', st => st ? st.get(key) : null); if (rec) { payloadMap().set(key, rec.v); return rec.v; } } catch (e) { }

@@ -76,18 +76,30 @@ function engineHost(RCmod) {
   function meshPayload(t, full) {
     const shape = shapeOf.get(t), orig = shape && cloneOrigin.get(shape), inst = orig && instanceOf.get(orig);
     if (inst && full) { const p = instancePayload(inst, t); if (p) return p; }
+    if (orig && full) { const c = cachedImportPayload(orig, shape, t); if (c) { tAdd('meshFromCache', 1); return c; } }
     if (orig && full && (protoUsers.has(orig) || instanceProtos.has(orig))) return keepProto(orig, meshPayloadShape(shape, t, full, true));
     return meshPayloadShape(shape, t, full);
   }
   // identical parts: the first one's mesh and picking data, placed with the instance's transform
   const protoCache = new WeakMap(), protoUsers = new WeakSet();
+  const copySig = S => S && { ...S, h: S.h.slice(), d: S.d.slice(), t: S.t.slice() };
+  const copyPayload = p => ({ ...p, pos: p.pos.slice(), nrm: p.nrm.slice(), idx: p.idx.slice(), triFace: p.triFace.slice(), seg: p.seg.slice(), segEdge: p.segEdge.slice(),
+    props: p.props && { ...p.props, com: p.props.com.slice() }, fsig: copySig(p.fsig), esig: copySig(p.esig) });
   function keepProto(orig, p) {
-    if (p) protoCache.set(orig, { ...p, pos: p.pos.slice(), nrm: p.nrm.slice(), idx: p.idx.slice(), triFace: p.triFace.slice(), seg: p.seg.slice(), segEdge: p.segEdge.slice(),
-      fsig: p.fsig && { ...p.fsig, h: p.fsig.h.slice(), d: p.fsig.d.slice(), t: p.fsig.t.slice() }, esig: p.esig && { ...p.esig, h: p.esig.h.slice(), d: p.esig.d.slice(), t: p.esig.t.slice() } });
+    if (p) protoCache.set(orig, copyPayload(p));
     return p;
+  }
+  // meshes and picking data of imported parts saved by the page with the file's cached solids (reopen, the same file
+  // again): used while the display tolerance they were made with still applies
+  const importCache = new WeakMap();   // import shape → { tol, p }
+  function cachedImportPayload(orig, shape, t) {
+    const C = importCache.get(orig); if (!C) return null;
+    if (Math.abs(C.p.tol - meshTolOf(shape).tolerance) > 1e-12) { importCache.delete(orig); return null; }
+    return { ...copyPayload(C.p), tok: t };
   }
   function instancePayload(inst, t) {
     let P = protoCache.get(inst.proto);
+    if (!P) { const c = cachedImportPayload(inst.proto, inst.proto, 'proto'); if (c) { protoCache.set(inst.proto, c); P = c; } }
     if (!P) { protoUsers.add(inst.proto); keepProto(inst.proto, meshPayloadShape(inst.proto, 'proto', true, true)); P = protoCache.get(inst.proto); }
     if (!P) return null;
     let t1 = performance.now();
@@ -123,6 +135,7 @@ function engineHost(RCmod) {
       triFace: Float64Array.from(m.triFace),
       seg: Float32Array.from(m.edgeGeom.attributes.position.array),
       segEdge: Float64Array.from(m.segEdge),
+      tol: meshTolOf(shape).tolerance,   // the display tolerance it was made with (saved meshes are reused only at the same)
     };
     if (full) {
       t1 = performance.now();
@@ -175,7 +188,7 @@ function engineHost(RCmod) {
     brepTolFloor = modelTolFloor(res);
     let mine = need;
     // identical parts are placed copies of one mesh here: they stay on this engine (a helper would mesh each again)
-    const isInst = t => { const o = cloneOrigin.get(shapeOf.get(t)); return !!(o && (instanceOf.get(o) || protoUsers.has(o) || instanceProtos.has(o))); };
+    const isInst = t => { const o = cloneOrigin.get(shapeOf.get(t)); return !!(o && (instanceOf.get(o) || protoUsers.has(o) || instanceProtos.has(o) || importCache.has(o))); };
     if (a.progressive && need.length > 24) { out.pending = need; out.pendingInst = need.filter(isInst); mine = []; }
     else if (a.helpers > 0 && need.length >= 4) {
       let t1 = performance.now();
@@ -214,7 +227,7 @@ function engineHost(RCmod) {
           try { const r = await fetch(a.wasmPlain); if (r.ok && /wasm/.test(r.headers.get('content-type') || '')) mod = await WebAssembly.compileStreaming(r); } catch (e) { mod = null; }
           if (mod) {
             const oc = await glue.default({ instantiateWasm(imports, done) { WebAssembly.instantiate(mod, imports).then(inst => done(inst, mod)); return {}; } });
-            RCmod.setOC(oc); RC = RCmod;
+            RCmod.setOC(oc); RC = RCmod; fastTopology(RCmod);
             return { ok: true, streamed: true };
           }
         }
@@ -226,7 +239,7 @@ function engineHost(RCmod) {
           buf = new Uint8Array(await new Response(new Blob([buf]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer());
         }
         const oc = await glue.default({ wasmBinary: buf.buffer });
-        RCmod.setOC(oc); RC = RCmod;
+        RCmod.setOC(oc); RC = RCmod; fastTopology(RCmod);
         return { ok: true };
       }
       if (op === 'regen') return regen(a);
@@ -262,7 +275,17 @@ function engineHost(RCmod) {
         return true;
       }
       if (op === 'importbrep') brepProgress({ stage: 'cache' });
-      if (op === 'importbrep') { importShapes.set(a.fileId, a.brep.map(s => RC.deserializeShape(s))); findInstances(importShapes.get(a.fileId)); dropCacheFrom(a.fileId); if (a.info) importInfo.set(a.fileId, a.info); return a.brep.length; }
+      if (op === 'importbrep') {
+        const shapes = a.brep.map(s => RC.deserializeShape(s)); importShapes.set(a.fileId, shapes); findInstances(shapes); dropCacheFrom(a.fileId); if (a.info) importInfo.set(a.fileId, a.info);
+        if (a.meshes?.length === shapes.length) a.meshes.forEach((e, i) => { if (e?.p?.fsig && e.p.tol > 0 && !instanceOf.get(shapes[i])) importCache.set(shapes[i], e); });
+        return a.brep.length;
+      }
+      // the live, unchanged parts of an import (not placed copies): [part index, token]
+      if (op === 'importtoks') {
+        const shapes = importShapes.get(a.fileId) || [], at = new Map(shapes.map((s, i) => [s, i])), seen = new Set(), out = [];
+        for (const [t, s] of shapeOf) { const o = cloneOrigin.get(s), i = o && at.get(o); if (i == null || seen.has(i) || instanceOf.get(o)) continue; seen.add(i); out.push([i, t]); }
+        return { n: shapes.length, parts: out };
+      }
       if (op === 'derivebrep') brepProgress({ stage: 'cache' });
       if (op === 'derivebrep') { deriveShapes.set(a.key, a.brep.map(s => RC.deserializeShape(s))); return a.brep.length; }
       if (op === 'derived') return a.keys.map(k => [k, (deriveShapes.get(k) || []).map(s => s.serialize())]);

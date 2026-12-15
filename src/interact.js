@@ -248,11 +248,11 @@ function ensureImports() {
     Promise.resolve(payloadsReady).then(async () => {
       // parsed before (this file's content, or this import): no STEP parsing
       const byContent = file.src ? await cachedPayload(file.src) : null;
-      if (byContent?.brep?.length) return brepImportCached(f.file, byContent.brep, byContent.info);
+      if (byContent?.brep?.length) { const n = await brepImportCached(f.file, byContent.brep, byContent.info, file.src); saveImportMeshes(f.file, file.src); return n; }
       const brep = await cachedPayload('brep:' + f.file);
       if (brep?.length) return brepImportCached(f.file, brep);
       if (typeof file.text !== 'string') throw new Error('the file contents were not saved with this design; import it again');
-      return brepImportSTEP(f.file, file.text, file.src || await stepContentKey(file.text));
+      const key = file.src || await stepContentKey(file.text), n = await brepImportSTEP(f.file, file.text, key); saveImportMeshes(f.file, key); return n;
     }).catch(e => { importsRead.add(f.file); toast('Could not read ' + file.name + ': ' + occMsg(e)); })
       .finally(() => { importPending.delete(f.file); scheduleRegen(0); });
   }
@@ -270,6 +270,7 @@ function checkImportLater(fileId, key) {
     // the checked (and repaired) solids go back into the content cache: the next import of this file skips the check too
     if (key) { const prev = await cachedPayload(key); const brep = r.brep || prev?.brep; if (brep?.length) payloadSave(key, { brep, info: r.info }); }
     if (r.brep) { if (!key) payloadSave('brep:' + fileId, r.brep); scheduleRegen(0); }
+    saveImportMeshes(fileId, key);
     if (r.info.repaired || r.info.invalid) toast(`Geometry check of ${file?.name || 'the import'}: ${r.info.repaired ? r.info.repaired + ' solid' + (r.info.repaired === 1 ? '' : 's') + ' repaired' : ''}${r.info.repaired && r.info.invalid ? ', ' : ''}${r.info.invalid ? r.info.invalid + ' still failing (cuts on them may not work)' : ''}`);
     if (dlg && typeof rerenderDialog === 'function') rerenderDialog();
   }).catch(() => { });
@@ -298,7 +299,7 @@ function importStepFile(file) {
       const key = await stepContentKey(text), hit = await cachedPayload(key);
       traceData('cache', hit?.brep?.length ? 'hit' : 'miss');
       let n;
-      if (hit?.brep?.length) { busyProgress({ label: 'Loading ' + file.name + ' (read before)', done: 0, total: 0 }); n = await brepImportCached(fileId, hit.brep, hit.info); brepImportSTEP.info = hit.info || null; traceMark('engineImport'); }
+      if (hit?.brep?.length) { busyProgress({ label: 'Loading ' + file.name + ' (read before)', done: 0, total: 0 }); n = await brepImportCached(fileId, hit.brep, hit.info, key); brepImportSTEP.info = hit.info || null; traceMark('engineImport'); }
       else {
         busyProgress({ label: 'Reading the STEP file (' + mb + ')', done: 0, total: 0 });
         n = await brepImportSTEP(fileId, text, key);   // (reading on several engines at once was measured on 4 cores: no gain, so one engine reads)
@@ -310,7 +311,7 @@ function importStepFile(file) {
       insertFeature(f); await doRegen(); done(); whenRebuilt().then(() => setView('fit'));   // fit once every part has its mesh
       const k = stepKind(brepImportSTEP.info);
       toast(`Imported ${n} bod${n === 1 ? 'y' : 'ies'} from ${file.name}` + (k ? `: ${k.text}. ${k.next}` : '') + (n > 300 ? ' Many parts: double-click the import step to leave out small parts or use coarse display.' : ''));
-      if (brepImportSTEP.info?.checked) traceMark('checked'); else checkImportLater(fileId, key);
+      if (brepImportSTEP.info?.checked) { traceMark('checked'); saveImportMeshes(fileId, key); } else checkImportLater(fileId, key);
       const first = [...result.bodies.keys()].find(id => String(result.bodies.get(id)?.feature).split(':')[0] === f.id);
       if (first) { selBody = first; updateScene(); setHint('Imported. Press M (or Modify › Move/Copy) to move or rotate it: drag the arrows and rings, or type exact values.'); }
     } catch (err) { done(); toast('Could not read ' + file.name + ': ' + occMsg(err)); }
@@ -951,6 +952,9 @@ if (location.hostname === 'localhost') window.__dw = {
   rayHit: (o, d) => { const rc = new THREE.Raycaster(new THREE.Vector3(...o), new THREE.Vector3(...d).normalize()); scene.updateMatrixWorld(); const ms = [...shownBodies].filter(([, s]) => s.mesh.visible).map(([id, s]) => (s.mesh.userData.bid = id, s.mesh)); const h = rc.intersectObjects(ms, false)[0]; return h ? { id: h.object.userData.bid, dist: Math.round(h.distance * 10) / 10 } : null; },
   bbox: () => { const b = new THREE.Box3(); for (const [, s] of shownBodies) if (s.mesh.visible) b.expandByObject(s.mesh); return [b.min.toArray().map(Math.round), b.max.toArray().map(Math.round)]; },
   importTrace: () => JSON.parse(JSON.stringify({ kind: importTrace.kind, marks: importTrace.marks, data: importTrace.data })),
+  meshCacheInfo: () => { const k = [...payloadMap().keys()].find(x => x.startsWith('stepmesh1:')), v = k && payloadMap().get(k); return k ? { parts: v.meshes.length, saved: v.meshes.filter(Boolean).length } : null; },
+  engineTimings: () => engineCall('timings', {}),
+  sigsMissing: () => [...result.bodies].filter(([, b]) => b.shape && !shapeData.get(b.shape)?.p?.fsig).map(([id, b]) => [id, b.feature, !!shapeData.get(b.shape), b.shape]),
   gizmo: () => GZ.group?.visible ? { pos: GZ.group.position.toArray(), size: GZ.size } : null,
   gizmoHit: (x, y) => { raycaster.setFromCamera(ndcOf({ clientX: x, clientY: y }), camera); scene.updateMatrixWorld(); const h = GZ.group ? raycaster.intersectObjects(GZ.group.children, false)[0] : null; return { f: !!GZ.f, vis: GZ.group?.visible, hit: h?.object.userData.gz || null, n: GZ.group?.children.length }; },
   bodyCenter: ids => bodiesCenter(ids || [...result.bodies.keys()]),
