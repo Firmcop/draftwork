@@ -675,7 +675,8 @@ function busyRender() {
 const STORE_KEY = 'draftwork.doc.v2';
 let persistTimer = null;
 let persistWarned = false;
-function persist() { clearTimeout(persistTimer); persistTimer = setTimeout(() => { if (typeof persistSession === 'function') persistSession(); try { localStorage.setItem(STORE_KEY, leanJSON(doc)); } catch (e) { if (!persistWarned) { persistWarned = true; toast('This design is too large to keep in the browser. Save the project file to keep your work.'); } } }, 500); }
+function persistNow() { clearTimeout(persistTimer); if (typeof persistSession === 'function') persistSession(); try { localStorage.setItem(STORE_KEY, leanJSON(doc)); } catch (e) { if (!persistWarned) { persistWarned = true; toast('This design is too large to keep in the browser. Save the project file to keep your work.'); } } }
+function persist() { clearTimeout(persistTimer); persistTimer = setTimeout(persistNow, 500); }
 function loadStored() { try { return reviveDoc(upgradeDoc(JSON.parse(localStorage.getItem(STORE_KEY) || 'null'))); } catch (e) { return null; } }
 
 let toastTimer = null;

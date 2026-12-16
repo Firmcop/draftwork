@@ -10,4 +10,6 @@ contextBridge.exposeInMainWorld('DRAFTWORK_DESKTOP', {
   // files opened with Draftwork (double-click a .step/.stl or drag onto the icon)
   onOpenFile: cb => ipcRenderer.on('open-file', (_e, file) => cb(file)),
   ready: () => ipcRenderer.send('page-ready'),
+  // the app asks the page to keep the open design before restarting for an update
+  onSaveNow: cb => ipcRenderer.on('save-now', () => cb(() => ipcRenderer.send('saved'))),
 });

@@ -17,9 +17,18 @@ identical; the speed-up comes from using several cores, the GPU and the kept com
 
 ## Install
 
-Download `Draftwork-Setup-<version>.exe` from the repository's **Releases** page (or the latest run of the
-*Desktop app (Windows)* workflow, under Artifacts) and run it. Windows SmartScreen may warn because the installer
-is not code-signed: choose *More info → Run anyway*.
+Download `Draftwork-Setup.exe` from the **desktop-latest** release on the repository's Releases page and run it.
+Windows SmartScreen may warn because the installer is not code-signed: choose *More info → Run anyway*.
+
+## Updates
+
+The installed app updates itself. It checks the desktop-latest release 10 seconds after it starts and every 4 hours
+(`latest.yml` there names the newest version and its checksum), downloads a newer installer in the background and
+asks to restart; *Later* installs it the next time Draftwork closes. The open design is kept before the restart.
+Each build of main gets a higher app version (Draftwork's major.minor, then patch × 100000 + the build number), so
+every change on main reaches installed apps. Apps installed before v0.51.1 have no updater: install once more.
+Running from source, or with `DRAFTWORK_NO_UPDATES=1`, never checks. `npm run update-test` checks the update feed
+handling against a local server.
 
 ## Build it yourself
 
@@ -29,4 +38,5 @@ cd apps/desktop && npm install
 npm start                        # run from source
 npm run dist:win                 # Windows installer in apps/desktop/release (on Windows)
 npm run smoke -- path\to\model.step   # starts the app, opens the file, prints timings
+npm run update-test              # a newer version on a local feed is found, downloaded and verified
 ```

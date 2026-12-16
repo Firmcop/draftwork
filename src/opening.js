@@ -112,5 +112,7 @@ if (globalThis.DRAFTWORK_DESKTOP) {
   const waiting = [];
   const go = () => { while (waiting.length && isBrep()) openAnyFile(waiting.shift()); if (waiting.length) setTimeout(go, 500); };
   DRAFTWORK_DESKTOP.onOpenFile(f => { waiting.push(new File([f.data], f.name)); go(); });
+  // before the app restarts to install an update: keep the open design now (normally kept half a second after a change)
+  DRAFTWORK_DESKTOP.onSaveNow?.(done => { try { persistNow(); } finally { setTimeout(done, 400); } });
   setTimeout(() => DRAFTWORK_DESKTOP.ready(), 0);
 }

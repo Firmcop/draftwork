@@ -8,7 +8,8 @@
   "scripts": {
     "start": "electron .",
     "smoke": "electron smoke.js",
-    "dist:win": "electron-builder --win nsis --x64 --publish never"
+    "dist:win": "electron-builder --win nsis --x64 --publish never",
+    "update-test": "electron update-test.js"
   },
   "devDependencies": {
     "electron": "38.8.6",
@@ -17,15 +18,61 @@
   "build": {
     "appId": "com.firmcop.draftwork",
     "productName": "Draftwork",
-    "files": ["main.js", "preload.js", "server.js", "package.json"],
-    "extraResources": [{ "from": "../../dist/desktop", "to": "site" }],
-    "fileAssociations": [
-      { "ext": ["step", "stp"], "name": "STEP model", "role": "Viewer" },
-      { "ext": ["stl", "obj"], "name": "Mesh", "role": "Viewer" }
+    "files": [
+      "main.js",
+      "preload.js",
+      "server.js",
+      "updater.js",
+      "package.json"
     ],
-    "win": { "target": ["nsis"], "icon": "../../assets/icon-512.png" },
-    "nsis": { "oneClick": false, "allowToChangeInstallationDirectory": true, "perMachine": false, "createDesktopShortcut": true },
-    "artifactName": "Draftwork-Setup-${version}.${ext}",
-    "directories": { "output": "release" }
+    "extraResources": [
+      {
+        "from": "../../dist/desktop",
+        "to": "site"
+      }
+    ],
+    "fileAssociations": [
+      {
+        "ext": [
+          "step",
+          "stp"
+        ],
+        "name": "STEP model",
+        "role": "Viewer"
+      },
+      {
+        "ext": [
+          "stl",
+          "obj"
+        ],
+        "name": "Mesh",
+        "role": "Viewer"
+      }
+    ],
+    "win": {
+      "target": [
+        "nsis"
+      ],
+      "icon": "../../assets/icon-512.png"
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "perMachine": false,
+      "createDesktopShortcut": true
+    },
+    "artifactName": "Draftwork-Setup.${ext}",
+    "directories": {
+      "output": "release"
+    },
+    "publish": [
+      {
+        "provider": "generic",
+        "url": "https://github.com/Firmcop/draftwork/releases/download/desktop-latest"
+      }
+    ]
+  },
+  "dependencies": {
+    "electron-updater": "6.6.2"
   }
 }

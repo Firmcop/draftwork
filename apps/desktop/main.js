@@ -5,6 +5,7 @@ const path = require('node:path');
 const fs = require('node:fs');
 const os = require('node:os');
 const { startServer } = require('./server');
+const { setupUpdates } = require('./updater');
 
 app.commandLine.appendSwitch('ignore-gpu-blocklist');            // use the graphics card for the 3D view
 app.commandLine.appendSwitch('enable-gpu-rasterization');
@@ -41,6 +42,7 @@ else {
     ipcMain.on('page-ready', () => { const p = pending; pending = []; p.forEach(sendFile); });
     pending.push(...fileArgs(process.argv));
     // the smoke test opens the page as localhost, where the app exposes its test hooks
+    setupUpdates(() => win);
     await win.loadURL(`http://${process.env.DRAFTWORK_SMOKE ? 'localhost' : '127.0.0.1'}:${port}/`);
   });
   app.on('window-all-closed', () => app.quit());

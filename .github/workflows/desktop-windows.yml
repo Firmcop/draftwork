@@ -1,5 +1,6 @@
 # Builds the Windows desktop app (apps/desktop, Electron) into an installer on every push to main and on version tags.
-# - every main push: the installer is attached to the rolling "desktop-latest" pre-release (Draftwork-Setup.exe)
+# - every main push: the installer is attached to the rolling "desktop-latest" pre-release (Draftwork-Setup.exe), with
+#   latest.yml, which installed apps check to update themselves
 # - a v* tag: the installer is attached to that release
 name: Desktop app (Windows)
 
@@ -25,17 +26,30 @@ jobs:
       - run: npm run build
       - run: npm install
         working-directory: apps/desktop
+      # the installed app updates itself when this number grows: Draftwork's major.minor, then patch*100000 + build number
+      - name: Set the app version
+        working-directory: apps/desktop
+        shell: bash
+        run: |
+          V=$(node -p "require('../../package.json').version")
+          IFS=. read MA MI PA <<< "$V"
+          npm version "$MA.$MI.$((PA * 100000 + ${{ github.run_number }}))" --no-git-tag-version --allow-same-version
+      - name: Test the update feed (a newer version is found, downloaded and verified)
+        run: npm run update-test
+        working-directory: apps/desktop
       - run: npx electron-builder --win nsis --x64 --publish never
         working-directory: apps/desktop
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
-      - name: Name the installer for the rolling release
-        shell: pwsh
-        run: Copy-Item (Get-ChildItem apps/desktop/release/Draftwork-Setup-*.exe | Select-Object -First 1).FullName apps/desktop/release/Draftwork-Setup.exe
+      - name: Show the update feed
+        shell: bash
+        run: cat apps/desktop/release/latest.yml && ls -l apps/desktop/release
       - uses: actions/upload-artifact@v4
         with:
           name: Draftwork-Windows
-          path: apps/desktop/release/Draftwork-Setup-*.exe
+          path: |
+            apps/desktop/release/Draftwork-Setup.exe
+            apps/desktop/release/latest.yml
       - name: Update the desktop-latest pre-release
         if: github.ref == 'refs/heads/main'
         uses: softprops/action-gh-release@v2
@@ -43,10 +57,14 @@ jobs:
           tag_name: desktop-latest
           name: Draftwork for Windows (latest main)
           prerelease: true
-          body: "Installer built from the latest main. Download Draftwork-Setup.exe and run it. Windows SmartScreen may warn because the installer is not code-signed: choose More info, then Run anyway."
-          files: apps/desktop/release/Draftwork-Setup.exe
+          body: "Installer built from the latest main. Download Draftwork-Setup.exe and run it; after that the app updates itself. Windows SmartScreen may warn because the installer is not code-signed: choose More info, then Run anyway."
+          # latest.yml (version and checksum) and the blockmap are what installed apps read to update themselves
+          files: |
+            apps/desktop/release/Draftwork-Setup.exe
+            apps/desktop/release/Draftwork-Setup.exe.blockmap
+            apps/desktop/release/latest.yml
       - name: Attach to the version release
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
-          files: apps/desktop/release/Draftwork-Setup-*.exe
+          files: apps/desktop/release/Draftwork-Setup.exe
