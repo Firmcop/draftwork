@@ -85,7 +85,7 @@ function insertContainer() {
 cmd('opening', 'Create Opening', 'hole', { run: () => startOpening('door') });
 cmd('container20', 'Shipping Container 20 ft', 'box', { run: () => insertContainer() });
 
-// ===== Opening files: drag and drop onto the window, or "Open with Draftwork" in the Windows app =====
+// ===== Opening files: File › Open files (Ctrl+O), drag and drop onto the window, or "Open with Draftwork" in the Windows app =====
 function openProjectFile(file) {
   const rd = new FileReader();
   rd.onload = () => {
@@ -94,23 +94,41 @@ function openProjectFile(file) {
   };
   rd.readAsText(file);
 }
-function openAnyFile(file) {
-  if (/\.(step|stp)$/i.test(file.name)) { if (!isBrep()) { toast('The exact geometry engine is still loading. Try again in a moment.'); return; } importStepFile(file); }
-  else if (/\.(stl|obj)$/i.test(file.name)) { if (!isBrep()) { toast('The exact geometry engine is still loading. Try again in a moment.'); return; } insertMeshFile(file); }
-  else if (/\.json$/i.test(file.name)) openProjectFile(file);
-  else toast('Draftwork opens STEP, STL, OBJ and Draftwork project (.json) files');
+// what each kind of file becomes: STEP exact bodies, STL and OBJ mesh bodies, DXF and SVG sketches on the XY
+// plane, images reference canvases, .json Draftwork projects (in a tab of their own)
+const OPEN_TYPES = 'STEP, STL, OBJ, DXF, SVG, PNG, JPG and Draftwork project (.json)';
+const readText = file => new Promise((res, rej) => { const rd = new FileReader(); rd.onload = () => res(String(rd.result)); rd.onerror = () => rej(rd.error); rd.readAsText(file); });
+async function openAnyFile(file, { several = false } = {}) {
+  const n = file.name, exact = () => { if (isBrep()) return true; toast('The exact geometry engine is still loading. Try again in a moment.'); return false; };
+  if (/\.(step|stp)$/i.test(n)) { if (exact()) await importStepFile(file); }
+  else if (/\.(iges|igs)$/i.test(n)) toast(`${n}: IGES cannot be read yet. Export STEP from the source program`);
+  else if (/\.(stl|obj)$/i.test(n)) { if (exact()) await insertMeshFile(file, { quiet: several }); }
+  else if (/\.dxf$/i.test(n)) insert2D('dxf', n, await readText(file));
+  else if (/\.svg$/i.test(n)) insert2D('svg', n, await readText(file));
+  else if (/\.(png|jpe?g|webp|gif)$/i.test(n)) await insertImageFile(file);
+  else if (/\.json$/i.test(n)) openProjectFile(file);
+  else toast(`${n}: Draftwork opens ${OPEN_TYPES} files`);
+}
+// several files (the Open dialog, a drop, the Windows app) go in one after another
+let openQueue = Promise.resolve();
+function openFiles(files) {
+  files = [...files]; if (!files.length) return openQueue;
+  const several = files.length > 1;
+  for (const f of files) openQueue = openQueue.then(() => openAnyFile(f, { several })).catch(e => toast('Could not open ' + f.name + ': ' + (e?.message || e)));
+  if (several) openQueue = openQueue.then(() => { setView('fit'); toast(`Opened ${files.length} files`); });
+  return openQueue;
 }
 document.addEventListener('dragover', e => { if ([...(e.dataTransfer?.types || [])].includes('Files')) { e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; document.body.classList.add('dropping'); } });
 document.addEventListener('dragleave', e => { if (!e.relatedTarget) document.body.classList.remove('dropping'); });
 document.addEventListener('drop', e => {
   if (!e.dataTransfer?.files?.length) return;
   e.preventDefault(); document.body.classList.remove('dropping');
-  [...e.dataTransfer.files].forEach(openAnyFile);
+  openFiles(e.dataTransfer.files);
 });
 // the Windows app hands over files opened with it; files that arrive before the engine is ready wait for it
 if (globalThis.DRAFTWORK_DESKTOP) {
   const waiting = [];
-  const go = () => { while (waiting.length && isBrep()) openAnyFile(waiting.shift()); if (waiting.length) setTimeout(go, 500); };
+  const go = () => { if (waiting.length && isBrep()) openFiles(waiting.splice(0)); if (waiting.length) setTimeout(go, 500); };
   DRAFTWORK_DESKTOP.onOpenFile(f => { waiting.push(new File([f.data], f.name)); go(); });
   // before the app restarts to install an update: keep the open design now (normally kept half a second after a change)
   DRAFTWORK_DESKTOP.onSaveNow?.(done => { try { persistNow(); } finally { setTimeout(done, 400); } });

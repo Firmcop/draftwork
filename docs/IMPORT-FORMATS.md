@@ -12,11 +12,28 @@ message after the upload say which kind it is and what to do next.
 | STL/OBJ, closed and manifold | **Watertight mesh** | Mesh tools (remesh, reduce, smooth, plane cut). Mesh › Convert Mesh makes a solid you can cut: it follows the triangles, so it is an approximation, not exact CAD geometry. Over 20,000 triangles: Reduce first. |
 | STL/OBJ with open edges | **Open mesh** | Mesh › Repair (fill holes) first. Converting it as it is gives a **surface**, never a solid with made-up volume. |
 | STL/OBJ with edges shared by more than two triangles | **Non-manifold mesh** | Viewing and measuring only until Mesh › Repair fixes it. |
-| SVG / DXF | Sketch | Exact lines, arcs and circles to extrude, revolve or cut. |
+| SVG / DXF | Sketch | Exact lines, arcs and circles to extrude, revolve or cut. DXF blocks (INSERT) are placed with their position, rotation, scale, mirroring and arrays; text, hatches and dimensions are left out (the count is shown). ASCII DXF only. |
 | Images (canvas, decal) | Display only | Reference pictures; not geometry. |
 
 Cuts never apply to meshes directly: a cut that only reaches a mesh body says to convert it first. A cut that
 reaches a solid but removes nothing is reported as an error with the fix (usually: flip the direction).
+
+## Opening files
+
+**File › Open files…** (Ctrl+O), dropping files onto the window, and *Open with Draftwork* in the Windows app all
+take every type below, several files at once (they go in one after another, then the view fits them all):
+
+| File | Becomes |
+|---|---|
+| .step, .stp | Exact bodies (the import step) |
+| .stl, .obj | Mesh bodies |
+| .dxf | A sketch on the XY plane, in the drawing's own coordinates and units |
+| .svg | A sketch on the XY plane, centred on the origin |
+| .png, .jpg, .webp | A reference canvas on the XY plane |
+| .json | A Draftwork project, in a tab of its own |
+
+*Insert › Insert DXF / Insert SVG* still lets you pick the plane or face first. IGES (.igs, .iges) cannot be read
+yet: the OpenCascade build in the engine has no IGES reader, so export STEP from the source program.
 
 ## Import options for large files
 

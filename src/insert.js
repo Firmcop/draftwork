@@ -108,58 +108,103 @@ function pathToGeo(d, T, B, arcScale, mirrored) {
   }
 }
 // ---- DXF ----
+// Lines, arcs, circles, polylines (with bulges), splines and ellipses, also inside blocks placed with INSERT
+// (moved, scaled, rotated, mirrored, arrayed, nested). Text, hatches and dimensions are left out (the count is given).
 function dxfToGeo(text, scale = 1) {
+  if (/^AutoCAD Binary DXF/.test(text.slice(0, 22))) throw new Error('binary DXF is not supported: save it as ASCII DXF');
   const L = text.split(/\r?\n/), pairs = [];
   for (let i = 0; i + 1 < L.length; i += 2) pairs.push([parseInt(L[i].trim(), 10), L[i + 1].trim()]);
   let units = 4; const B = geoBuilder();
   for (let i = 0; i < pairs.length; i++) if (pairs[i][1] === '$INSUNITS') { units = parseInt(pairs[i + 1][1], 10); break; }
-  const uScale = ({ 1: 25.4, 2: 304.8, 4: 1, 5: 10, 6: 1000 }[units] || 1) * scale;
-  const S = (x, y) => [x * uScale, y * uScale];
-  let i = pairs.findIndex(p => p[0] === 2 && p[1] === 'ENTITIES'); if (i < 0) throw new Error('No ENTITIES section in the DXF file');
-  let count = 0;
-  const readEnt = () => { const e = { type: pairs[i][1], g: [] }; i++; while (i < pairs.length && pairs[i][0] !== 0) { e.g.push(pairs[i]); i++; } return e; };
+  const uScale = ({ 1: 25.4, 2: 304.8, 4: 1, 5: 10, 6: 1000, 8: 25.4e-6, 9: 0.0254, 10: 914.4 }[units] || 1) * scale;
+  // entities of a section: [{ type, g: [[code, value]], verts? }]
+  const readSection = i0 => {
+    const out = []; let i = i0;
+    const readEnt = () => { const e = { type: pairs[i][1], g: [] }; i++; while (i < pairs.length && pairs[i][0] !== 0) { e.g.push(pairs[i]); i++; } return e; };
+    while (i < pairs.length) {
+      if (pairs[i][0] !== 0) { i++; continue; }
+      if (pairs[i][1] === 'ENDSEC') break;
+      const e = readEnt();
+      if (e.type === 'POLYLINE') { e.verts = []; while (i < pairs.length && pairs[i][1] === 'VERTEX') e.verts.push(readEnt()); if (pairs[i]?.[1] === 'SEQEND') readEnt(); }
+      out.push(e);
+    }
+    return out;
+  };
   const get = (e, c, d = 0) => { const p = e.g.find(x => x[0] === c); return p ? parseFloat(p[1]) : d; };
-  const bulgeSeg = (p1, p2, b) => {
-    if (Math.abs(b) < 1e-9) return B.line(p1, p2);
+  const str = (e, c) => e.g.find(x => x[0] === c)?.[1];
+  // block definitions
+  const blocks = new Map();
+  const bi = pairs.findIndex(p => p[0] === 2 && p[1] === 'BLOCKS');
+  if (bi >= 0) {
+    let cur = null;
+    for (const e of readSection(bi + 1)) {
+      if (e.type === 'BLOCK') { cur = { base: [get(e, 10), get(e, 20)], ents: [] }; blocks.set(str(e, 2), cur); }
+      else if (e.type === 'ENDBLK') cur = null;
+      else if (cur) cur.ents.push(e);
+    }
+  }
+  const ei = pairs.findIndex(p => p[0] === 2 && p[1] === 'ENTITIES'); if (ei < 0) throw new Error('No ENTITIES section in the DXF file');
+  // 2D affine transforms [a, b, c, d, e, f]: x' = a x + c y + e, y' = b x + d y + f
+  const mul = (P, Q) => [P[0] * Q[0] + P[2] * Q[1], P[1] * Q[0] + P[3] * Q[1], P[0] * Q[2] + P[2] * Q[3], P[1] * Q[2] + P[3] * Q[3], P[0] * Q[4] + P[2] * Q[5] + P[4], P[1] * Q[4] + P[3] * Q[5] + P[5]];
+  const ap = (T, x, y) => [(T[0] * x + T[2] * y + T[4]) * uScale, (T[1] * x + T[3] * y + T[5]) * uScale];
+  const det = T => T[0] * T[3] - T[1] * T[2];
+  const uniform = T => Math.abs(Math.hypot(T[0], T[1]) - Math.hypot(T[2], T[3])) < 1e-9 * Math.hypot(T[0], T[1]) && Math.abs(T[0] * T[2] + T[1] * T[3]) < 1e-9 * (T[0] * T[0] + T[1] * T[1]);
+  // an arc in entity coordinates (counterclockwise a1 → a2), drawn through the transform
+  const arcT = (T, cx, cy, r, a1, a2, full) => {
+    if (uniform(T)) {
+      const k = Math.hypot(T[0], T[1]), c = ap(T, cx, cy);
+      if (full) return B.circle(c, r * k * uScale);
+      const at = a => { const p = ap(T, cx + r * Math.cos(a), cy + r * Math.sin(a)); return Math.atan2(p[1] - c[1], p[0] - c[0]); };
+      return det(T) > 0 ? B.arc(c, r * k * uScale, at(a1), at(a2)) : B.arc(c, r * k * uScale, at(a2), at(a1));
+    }
+    let span = full ? 2 * Math.PI : a2 - a1; while (span <= 0) span += 2 * Math.PI;
+    B.spline(Array.from({ length: 33 }, (_, k) => { const a = a1 + span * k / 32; return ap(T, cx + r * Math.cos(a), cy + r * Math.sin(a)); }));
+  };
+  const bulgeT = (T, p1, p2, b) => {
+    if (Math.abs(b) < 1e-9) return B.line(ap(T, ...p1), ap(T, ...p2));
     const th = 4 * Math.atan(b), dx = p2[0] - p1[0], dy = p2[1] - p1[1], c = Math.hypot(dx, dy), r = c / (2 * Math.sin(th / 2));
     const mx = (p1[0] + p2[0]) / 2, my = (p1[1] + p2[1]) / 2, hgt = r * Math.cos(th / 2), nx = -dy / c, ny = dx / c;
     const cx = mx + nx * hgt, cy = my + ny * hgt, a1 = Math.atan2(p1[1] - cy, p1[0] - cx), a2 = Math.atan2(p2[1] - cy, p2[0] - cx);
-    b > 0 ? B.arc([cx, cy], Math.abs(r), a1, a2) : B.arc([cx, cy], Math.abs(r), a2, a1);
+    b > 0 ? arcT(T, cx, cy, Math.abs(r), a1, a2) : arcT(T, cx, cy, Math.abs(r), a2, a1);
   };
-  i++;
-  while (i < pairs.length) {
-    if (pairs[i][0] !== 0) { i++; continue; }
-    if (pairs[i][1] === 'ENDSEC') break;
-    const e = readEnt();
-    if (e.type === 'LINE') { B.line(S(get(e, 10), get(e, 20)), S(get(e, 11), get(e, 21))); count++; }
-    else if (e.type === 'CIRCLE') { B.circle(S(get(e, 10), get(e, 20)), get(e, 40) * uScale); count++; }
-    else if (e.type === 'ARC') { B.arc(S(get(e, 10), get(e, 20)), get(e, 40) * uScale, get(e, 50) * Math.PI / 180, get(e, 51) * Math.PI / 180); count++; }
-    else if (e.type === 'LWPOLYLINE') {
+  let count = 0, skipped = 0, depth = 0;
+  const emit = (e, T0) => {
+    // entities drawn in their own coordinate system with the extrusion pointing down are mirrored in x
+    const T = get(e, 230, 1) < 0 ? mul(T0, [-1, 0, 0, 1, 0, 0]) : T0;
+    if (e.type === 'LINE') { B.line(ap(T0, get(e, 10), get(e, 20)), ap(T0, get(e, 11), get(e, 21))); count++; }
+    else if (e.type === 'CIRCLE') { arcT(T, get(e, 10), get(e, 20), get(e, 40), 0, 2 * Math.PI, true); count++; }
+    else if (e.type === 'ARC') { arcT(T, get(e, 10), get(e, 20), get(e, 40), get(e, 50) * Math.PI / 180, get(e, 51) * Math.PI / 180); count++; }
+    else if (e.type === 'LWPOLYLINE' || e.type === 'POLYLINE') {
       const closed = (get(e, 70) & 1) === 1, V = [];
-      for (const [c, v] of e.g) { if (c === 10) V.push({ x: +v, y: 0, b: 0 }); else if (c === 20 && V.length) V.at(-1).y = +v; else if (c === 42 && V.length) V.at(-1).b = +v; }
-      for (let k = 0; k + 1 < V.length + (closed ? 1 : 0); k++) { const a = V[k], b = V[(k + 1) % V.length]; bulgeSeg(S(a.x, a.y), S(b.x, b.y), a.b); }
-      count++;
-    } else if (e.type === 'POLYLINE') {
-      const closed = (get(e, 70) & 1) === 1, V = [];
-      while (i < pairs.length && pairs[i][1] === 'VERTEX') { const v = readEnt(); V.push({ x: get(v, 10), y: get(v, 20), b: get(v, 42) }); }
-      if (pairs[i]?.[1] === 'SEQEND') readEnt();
-      for (let k = 0; k + 1 < V.length + (closed ? 1 : 0); k++) { const a = V[k], b = V[(k + 1) % V.length]; bulgeSeg(S(a.x, a.y), S(b.x, b.y), a.b); }
-      count++;
+      if (e.verts) for (const v of e.verts) { if (get(v, 70) & 16) continue; V.push({ x: get(v, 10), y: get(v, 20), b: get(v, 42) }); }   // (spline frame points left out)
+      else for (const [c, v] of e.g) { if (c === 10) V.push({ x: +v, y: 0, b: 0 }); else if (c === 20 && V.length) V.at(-1).y = +v; else if (c === 42 && V.length) V.at(-1).b = +v; }
+      for (let k = 0; k + 1 < V.length + (closed ? 1 : 0); k++) { const a = V[k], b = V[(k + 1) % V.length]; bulgeT(T, [a.x, a.y], [b.x, b.y], a.b); }
+      if (V.length > 1) count++;
     } else if (e.type === 'SPLINE') {
       const fit = [], ctrl = [], knots = []; const deg = get(e, 71, 3);
       for (const [c, v] of e.g) { if (c === 11) fit.push([+v, 0]); else if (c === 21 && fit.length) fit.at(-1)[1] = +v; else if (c === 10) ctrl.push([+v, 0]); else if (c === 20 && ctrl.length) ctrl.at(-1)[1] = +v; else if (c === 40) knots.push(+v); }
-      if (fit.length >= 2) B.spline(fit.map(p => S(...p)));
-      else if (ctrl.length > deg && knots.length === ctrl.length + deg + 1) B.spline(sampleBSpline(ctrl, knots, deg, Math.max(12, ctrl.length * 4)).map(p => S(...p)));
-      count++;
+      if (fit.length >= 2) { B.spline(fit.map(p => ap(T0, ...p))); count++; }
+      else if (ctrl.length > deg && knots.length === ctrl.length + deg + 1) { B.spline(sampleBSpline(ctrl, knots, deg, Math.max(12, ctrl.length * 4)).map(p => ap(T0, ...p))); count++; }
     } else if (e.type === 'ELLIPSE') {
       const c = [get(e, 10), get(e, 20)], mj = [get(e, 11), get(e, 21)], ratio = get(e, 40, 1), t0 = get(e, 41, 0), t1 = get(e, 42, 2 * Math.PI);
       const mn = [-mj[1] * ratio, mj[0] * ratio], span = t1 > t0 ? t1 - t0 : t1 - t0 + 2 * Math.PI;
-      B.spline(Array.from({ length: 25 }, (_, k) => { const t = t0 + span * k / 24; return S(c[0] + mj[0] * Math.cos(t) + mn[0] * Math.sin(t), c[1] + mj[1] * Math.cos(t) + mn[1] * Math.sin(t)); }));
+      B.spline(Array.from({ length: 33 }, (_, k) => { const t = t0 + span * k / 32; return ap(T0, c[0] + mj[0] * Math.cos(t) + mn[0] * Math.sin(t), c[1] + mj[1] * Math.cos(t) + mn[1] * Math.sin(t)); }));
       count++;
-    }
-  }
-  if (!B.g.curves.length) throw new Error('No lines, arcs, circles, polylines or splines found in the DXF');
-  return { geo: B.g, count };
+    } else if (e.type === 'INSERT') {
+      const b = blocks.get(str(e, 2)); if (!b || depth > 16) { skipped++; return; }
+      const sx = get(e, 41, 1), sy = get(e, 42, 1), rot = get(e, 50) * Math.PI / 180, cs = Math.cos(rot), sn = Math.sin(rot);
+      const cols = Math.max(1, get(e, 70, 1)), rows = Math.max(1, get(e, 71, 1)), dc = get(e, 44), dr = get(e, 45);
+      for (let r = 0; r < rows; r++) for (let q = 0; q < cols; q++) {
+        // place: insertion point, rotation, scale, then the block's base point at the origin (array steps along the rotated axes)
+        const ox = get(e, 10) + cs * q * dc - sn * r * dr, oy = get(e, 20) + sn * q * dc + cs * r * dr;
+        let M = mul(T, [cs, sn, -sn, cs, ox, oy]); M = mul(M, [sx, 0, 0, sy, 0, 0]); M = mul(M, [1, 0, 0, 1, -b.base[0], -b.base[1]]);
+        depth++; for (const be of b.ents) emit(be, M); depth--;
+      }
+    } else if (!['ATTRIB', 'ATTDEF', 'SEQEND', 'VIEWPORT'].includes(e.type)) skipped++;
+  };
+  for (const e of readSection(ei + 1)) emit(e, [1, 0, 0, 1, 0, 0]);
+  if (!B.g.curves.length) throw new Error('No lines, arcs, circles, polylines or splines found in the DXF' + (skipped ? ` (${skipped} text, hatch or dimension items are not read)` : ''));
+  return { geo: B.g, count, skipped };
 }
 function sampleBSpline(P, U, p, n) {
   const out = [], a = U[p], b = U[U.length - p - 1];
@@ -175,16 +220,36 @@ function sampleBSpline(P, U, p, n) {
 function startInsert2D(kind) {
   startPick({ prompt: `Select a plane or flat face to place the ${kind.toUpperCase()} on`, planes: true, faces: true, then: async c => {
     const got = await pickFile(kind === 'svg' ? '.svg,image/svg+xml' : '.dxf', true); if (!got) return;
-    let res; try { res = kind === 'svg' ? svgToGeo(got.data, 1) : dxfToGeo(got.data, 1); } catch (e) { toast('Could not read ' + got.file.name + ': ' + e.message); return; }
-    // move the drawing so its bounding box centre lands on the picked point
-    const xs = res.geo.points.map(p => p.x), ys = res.geo.points.map(p => p.y), cx = (Math.min(...xs) + Math.max(...xs)) / 2, cy = (Math.min(...ys) + Math.max(...ys)) / 2;
-    const ox = (c.local?.x || 0) - (kind === 'svg' ? cx : 0), oy = (c.local?.y || 0) - (kind === 'svg' ? cy : 0);
-    for (const p of res.geo.points) { p.x = Math.round((p.x + ox) * 1e6) / 1e6; p.y = Math.round((p.y + oy) * 1e6) / 1e6; }
-    checkpoint();
-    const f = { id: uid(), type: 'sketch', name: got.file.name.replace(/\.(svg|dxf)$/i, ''), plane: c.plane, offset: c.offset || 0, flip: !!c.flip, profiles: [], geo: res.geo };
-    insertFeature(f); scheduleRegen(0); renderTimeline(); renderBrowser();
-    toast(`Inserted ${res.geo.curves.length} curves from ${got.file.name} as a sketch`);
+    insert2D(kind, got.file.name, got.data, c);
   } });
+}
+// a DXF or SVG as a sketch on a plane (c from a pick; opening a file puts it on the XY plane, DXF coordinates kept)
+function insert2D(kind, name, data, c = { plane: 'XY', offset: 0, flip: false, local: { x: 0, y: 0 } }) {
+  let res; try { res = kind === 'svg' ? svgToGeo(data, 1) : dxfToGeo(data, 1); } catch (e) { toast('Could not read ' + name + ': ' + e.message); return false; }
+  // DXF keeps its own coordinates (moved by the picked point); an SVG is centred on the picked point
+  const xs = res.geo.points.map(p => p.x), ys = res.geo.points.map(p => p.y), cx = (Math.min(...xs) + Math.max(...xs)) / 2, cy = (Math.min(...ys) + Math.max(...ys)) / 2;
+  const ox = (c.local?.x || 0) - (kind === 'svg' ? cx : 0), oy = (c.local?.y || 0) - (kind === 'svg' ? cy : 0);
+  for (const p of res.geo.points) { p.x = Math.round((p.x + ox) * 1e6) / 1e6; p.y = Math.round((p.y + oy) * 1e6) / 1e6; }
+  checkpoint();
+  const f = { id: uid(), type: 'sketch', name: name.replace(/\.(svg|dxf)$/i, ''), plane: c.plane, offset: c.offset || 0, flip: !!c.flip, profiles: [], geo: res.geo };
+  insertFeature(f); scheduleRegen(0); renderTimeline(); renderBrowser();
+  toast(`Inserted ${res.geo.curves.length} curves from ${name} as a sketch` + (res.skipped ? ` (${res.skipped} text, hatch or dimension items left out)` : '') + '. Extrude, revolve or cut its closed shapes.');
+  return true;
+}
+// an image file as a reference canvas on the XY plane
+function insertImageFile(file) {
+  return new Promise(resolve => {
+    if (file.size > 8e6) { toast('Use an image under 8 MB'); return resolve(); }
+    const rd = new FileReader();
+    rd.onerror = () => { toast('Could not open ' + file.name); resolve(); };
+    rd.onload = () => {
+      const fileId = uid(); checkpoint();
+      doc.files ||= {}; doc.files[fileId] = { name: file.name, url: rd.result, kind: 'image' };
+      insertFeature({ id: uid(), type: 'canvas', name: file.name.replace(/\.\w+$/, ''), file: fileId, plane: 'XY', offset: 0, flip: false, cx: 0, cy: 0, width: 100, angle: 0, opacity: 0.6, mirror: false });
+      scheduleRegen(0); toast(`${file.name} placed as a canvas on the XY plane: double-click it in the timeline to size and move it`); resolve();
+    };
+    rd.readAsDataURL(file);
+  });
 }
 // ---- canvas & decal: an image on a plane or face ----
 const canvasTex = new Map();   // file id -> { tex, aspect }

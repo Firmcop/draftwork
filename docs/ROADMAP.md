@@ -30,6 +30,8 @@ Done
 - [x] Faster uploads of part-heavy STEP files: identical parts read once, import options (leave out small parts, display quality), files up to 400 MB (v0.50)
 - [x] Reopening or re-importing a STEP file reuses its saved display meshes and picking data (v0.51)
 - [x] The Windows app updates itself from the desktop-latest release (v0.51.1)
+- [x] Open files (Ctrl+O), drop and Open with: STEP, STL, OBJ, DXF (with blocks), SVG, images and projects, several at once (v0.52)
+- [ ] IGES import (needs an OpenCascade build with the IGES reader)
 - [ ] Light preview of a STEP file while the exact geometry is read
 - [x] Create: coil, thread (cosmetic/modeled), rib, web, emboss/deboss
 - [x] Sketch point, text (embedded outline font), mirror, circular pattern, project model edges

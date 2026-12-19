@@ -47,6 +47,13 @@
         ],
         "name": "Mesh",
         "role": "Viewer"
+      },
+      {
+        "ext": [
+          "dxf"
+        ],
+        "name": "DXF drawing",
+        "role": "Viewer"
       }
     ],
     "win": {

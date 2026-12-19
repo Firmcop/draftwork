@@ -13,7 +13,8 @@ app.commandLine.appendSwitch('js-flags', '--max-old-space-size=8192');   // room
 
 const SITE = app.isPackaged ? path.join(process.resourcesPath, 'site') : path.join(__dirname, '../../dist/desktop');
 let win = null, pending = [];
-const fileArgs = argv => argv.slice(1).filter(a => /\.(step|stp|stl|obj|json)$/i.test(a) && fs.existsSync(a));
+// files given to the app ("Open with Draftwork", several at once from Explorer): every type the app opens
+const fileArgs = argv => argv.slice(1).filter(a => /\.(step|stp|stl|obj|json|dxf|svg|png|jpe?g|webp)$/i.test(a) && fs.existsSync(a));
 
 function sendFile(file) {
   if (!win) { pending.push(file); return; }

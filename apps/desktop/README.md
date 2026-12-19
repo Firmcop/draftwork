@@ -10,7 +10,7 @@ The Draftwork app in its own window, with the parts of a desktop program the bro
 - **Compiled engine kept between launches**, and everything works offline: every library is inside the app
   (fonts fall back to Windows' own; the Build Timelapse page still loads its player from the internet).
 - **Big imports show up fast:** parts appear as soon as the file is read and fill in on all cores.
-- **Open with Draftwork:** double-click a `.step`, `.stp`, `.stl` or `.obj` file, or drop it on the icon.
+- **Open with Draftwork:** double-click a `.step`, `.stp`, `.stl`, `.obj` or `.dxf` file, or select several files (also SVG, PNG, JPG and `.json` projects) and open them with Draftwork.
 
 The geometry engine is the same OpenCascade engine as in the browser (compiled to WebAssembly), so results are
 identical; the speed-up comes from using several cores, the GPU and the kept compiled code.

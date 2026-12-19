@@ -261,7 +261,7 @@ function startImportSTEP() {
   if (!isBrep()) { toast(engineState === 'loading' ? 'The exact geometry engine is still loading. Try again in a moment.' : 'STEP import needs the exact geometry engine, which could not start here: ' + engineMsg); return; }
   $('#stepInput').click();
 }
-$('#stepInput').addEventListener('change', e => { const file = e.target.files?.[0]; e.target.value = ''; if (file) importStepFile(file); });
+$('#stepInput').addEventListener('change', e => { const files = [...(e.target.files || [])]; e.target.value = ''; openFiles(files); });
 // the geometry check of an import runs once the model is on screen; repaired solids replace the originals
 function checkImportLater(fileId, key) {
   const go = () => engineCall('checkimport', { fileId }).then(async r => {
@@ -285,13 +285,16 @@ function importStepFile(file) {
   // the busy indicator follows the upload: loading the file, reading the STEP data, building, preparing the view
   busyState().hold++; busyState().shown = 0; $('#busy').hidden = false; busyProgress({ label: 'Loading ' + file.name + ' (' + mb + ')', done: 0, total: 0 });
   rd.onprogress = ev => { if (ev.lengthComputable && ev.total > 2e6) busyProgress({ label: 'Loading ' + file.name, unit: 'MB', done: Math.round(ev.loaded / 1e6), total: Math.max(1, Math.round(ev.total / 1e6)) }); };
-  rd.onerror = () => { busyState().hold--; $('#busy').hidden = true; busyRender(); toast('Could not open ' + file.name); };
-  rd.onload = async () => {
+  let finished; const whenDone = new Promise(r => finished = r);   // resolves when this file is in (several files open one after another)
+  rd.onerror = () => { busyState().hold--; $('#busy').hidden = true; busyRender(); toast('Could not open ' + file.name); finished(); };
+  rd.onload = async () => { try { await readIt(); } finally { finished(); } };
+  const readIt = async () => {
     const text = String(rd.result);
     traceMark('fileRead');
     let held = true;
     const done = () => { if (held) { held = false; busyState().hold--; } if (!streamState.running) { $('#busy').hidden = true; busyRender(); } };
-    if (!/ISO-10303-21/.test(text.slice(0, 2000))) { done(); toast('That is not a STEP file'); return; }
+    // (IGES needs a reader the engine's OpenCascade build does not include)
+    if (!/ISO-10303-21/.test(text.slice(0, 2000))) { done(); toast(/\.(iges|igs)$/i.test(file.name) ? 'IGES files cannot be read yet: export STEP from the source program' : file.name + ' is not a STEP file'); return; }
     const fileId = uid();
     toast('Reading ' + file.name + '…');
     try {
@@ -317,6 +320,7 @@ function importStepFile(file) {
     } catch (err) { done(); toast('Could not read ' + file.name + ': ' + occMsg(err)); }
   };
   rd.readAsText(file);
+  return whenDone;
 }
 function deleteSelection() {
   if (selFeature) return deleteFeature(selFeature);
@@ -522,7 +526,7 @@ function loadDoc(d, msg) {
   checkpoint(); doc = d; cache = []; selFeature = null; selBody = null; lastSketchId = null;
   afterDocReplace(); defaultHint(); renderRibbon(); setTimeout(() => setView('iso'), 80); if (msg) toast(msg);
 }
-$('#fileInput').addEventListener('change', e => { const file = e.target.files?.[0]; if (!file) return; openProjectFile(file); e.target.value = ''; });
+$('#fileInput').addEventListener('change', e => { const files = [...(e.target.files || [])]; e.target.value = ''; openFiles(files); });
 
 // ---------- sketch mode ----------
 function enterSketch(id) {
@@ -839,6 +843,7 @@ window.addEventListener('keydown', e => {
   const k = e.key.toLowerCase();
   if ((e.ctrlKey || e.metaKey) && e.shiftKey && k === 's') { e.preventDefault(); saveProject(); toast('Recovery copy downloaded'); return; }
   if ((e.ctrlKey || e.metaKey) && k === 's') { e.preventDefault(); saveCmd(); return; }
+  if ((e.ctrlKey || e.metaKey) && !e.shiftKey && k === 'o' && !typing) { e.preventDefault(); $('#fileInput').click(); return; }
   if ((e.ctrlKey || e.metaKey) && !typing && systemKey(e, k)) { e.preventDefault(); return; }
   if ((e.ctrlKey || e.metaKey) && (k === 'z' || k === 'y')) { if (typing) return; e.preventDefault(); (k === 'y' || e.shiftKey) ? redo() : undo(); return; }
   if (e.key === 'Escape') {

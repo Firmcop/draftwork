@@ -339,7 +339,7 @@ function openFileMenu() {
     { label: 'Save As…', icon: 'save', action: () => saveAsCmd() },
     { label: 'Versions…', icon: 'history', action: () => openCurrentVersions() },
     '-',
-    { label: 'Open file (.json)…', icon: 'file', action: () => $('#fileInput').click() },
+    { label: 'Open files…', icon: 'file', key: 'Ctrl O', action: () => $('#fileInput').click() },
     { label: 'Download file (.json)', icon: 'exportstl', action: () => saveProject() },
     { label: 'Import STEP…', icon: 'insertmesh', action: () => startImportSTEP() },
     { label: 'Export STEP / STL (.zip)…', icon: 'exportstl', action: () => openExportDialog() },

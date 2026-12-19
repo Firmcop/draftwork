@@ -7,11 +7,13 @@ function startInsertMesh() {
   inp.addEventListener('change', () => { const file = inp.files?.[0]; inp.remove(); if (file) insertMeshFile(file); });
   document.body.append(inp); inp.click();
 }
-function insertMeshFile(file) {
-  {
-    if (file.size > 40e6) { toast('That file is over 40 MB'); return; }
+function insertMeshFile(file, { quiet = false } = {}) {
+  return new Promise(resolve => {
+    if (file.size > 40e6) { toast('That file is over 40 MB'); return resolve(); }
     const isObj = /\.obj$/i.test(file.name), rd = new FileReader();
-    rd.onload = async () => {
+    rd.onerror = () => { toast('Could not open ' + file.name); resolve(); };
+    rd.onload = async () => { try { await readIt(); } finally { resolve(); } };
+    const readIt = async () => {
       let data, binary = false;
       if (isObj) data = String(rd.result);
       else {
@@ -27,13 +29,13 @@ function insertMeshFile(file) {
         const snap = leanJSON(doc); checkpoint();
         doc.files ||= {}; doc.files[fileId] = { name: file.name, data, binary, kind: 'mesh' };
         const f = { id: uid(), type: 'meshinsert', name: file.name.replace(/\.(stl|obj)$/i, ''), file: fileId, units: 'mm', center: true, upY: false };
-        insertFeature(f); await doRegen(); setView('fit'); openFeatureDialog(f.id, true, snap);
+        insertFeature(f); await doRegen(); setView('fit'); if (!quiet) openFeatureDialog(f.id, true, snap);
         const mk = meshKind([...result.bodies.values()].find(b => b.feature === f.id)?.stats);
         toast(`Inserted ${n.toLocaleString('en-US')} triangles from ${file.name}: ${mk.label.toLowerCase()}. ${mk.next}`);
       } catch (err) { toast('Could not read ' + file.name + ': ' + (err.message || err)); }
     };
     isObj ? rd.readAsText(file) : rd.readAsArrayBuffer(file);
-  }
+  });
 }
 function ensureMeshImports() {
   for (const f of doc.features) {
